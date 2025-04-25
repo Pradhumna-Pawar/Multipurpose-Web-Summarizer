@@ -35,8 +35,10 @@ function initCursor() {
     });
   }
   
-  // Initialize cursor position
+  // Initialize cursor position and track coordinates globally
   document.addEventListener('mousemove', e => {
+    window.mouseX = e.clientX;
+    window.mouseY = e.clientY;
     moveCursor(e.clientX, e.clientY);
   });
   
@@ -106,60 +108,128 @@ function toggleCursorSize() {
 
 // Move cursor position
 function moveCursor(x, y) {
-  mainCursor.style.left = `${x}px`;
-  mainCursor.style.top = `${y}px`;
+  // Use transform instead of left/top for smoother performance
+  mainCursor.style.transform = `translate(${x}px, ${y}px)`;
   
-  // Create a star burst effect at the cursor position when clicking
-  if (cursorEnlarged && window.threeEffects) {
-    window.threeEffects.createStarBurst(x, y);
-  }
+  // Create a star burst effect at cursor position only when specifically clicking
+  // This avoids continuous bursting when hovering over interactive elements
   
   // Only update trail positions on animation frame to improve performance
 }
 
 // Animate the cursor trail
 function animateTrail() {
-  // Get main cursor position from its style
-  const mainX = parseInt(mainCursor.style.left || 0);
-  const mainY = parseInt(mainCursor.style.top || 0);
+  // Get main cursor position by tracking mouse coordinates globally
+  const mainX = window.mouseX || 0;
+  const mainY = window.mouseY || 0;
+  
+  // Track the mouse position in global variables for smoother animation
+  if (!window.lastX) window.lastX = mainX;
+  if (!window.lastY) window.lastY = mainY;
+  
+  // Calculate velocity for more natural movement
+  const velocityX = mainX - window.lastX;
+  const velocityY = mainY - window.lastY;
+  
+  window.lastX = mainX;
+  window.lastY = mainY;
   
   // Update trail positions with delay (trailing effect)
   for (let i = 0; i < cursorTrail.length; i++) {
     const trail = cursorTrail[i];
     
-    // Calculate target position (previous element's position or main cursor for first trail)
+    // Calculate target position with slight offset based on index
+    // This creates a more floating, natural trail
     const targetX = i === 0 ? mainX : cursorTrail[i - 1].x;
     const targetY = i === 0 ? mainY : cursorTrail[i - 1].y;
     
-    // Smooth movement with easing
-    trail.x += (targetX - trail.x) * (0.3 - i * 0.02);
-    trail.y += (targetY - trail.y) * (0.3 - i * 0.02);
+    // Smooth movement with easing and slight delay based on trail position
+    const easing = 0.2 - i * 0.015; // Gentler easing for smoother trail
+    trail.x += (targetX - trail.x) * easing;
+    trail.y += (targetY - trail.y) * easing;
     
-    // Apply position
-    trail.element.style.left = `${trail.x - (trailSize / 2)}px`;
-    trail.element.style.top = `${trail.y - (trailSize / 2)}px`;
+    // Apply position using transforms for better performance
+    trail.element.style.transform = `translate(${trail.x - (trailSize / 2)}px, ${trail.y - (trailSize / 2)}px)`;
+    
+    // Scale based on velocity for a more dynamic effect
+    const speed = Math.min(Math.sqrt(velocityX*velocityX + velocityY*velocityY) * 0.05, 1);
+    const scale = 1 - (i * 0.05) - (speed * 0.2);
+    trail.element.style.transform += ` scale(${scale})`;
+    
+    // Adjust opacity based on index
+    trail.element.style.opacity = 0.8 - (i / numTrails) * 0.7;
   }
   
   requestAnimationFrame(animateTrail);
 }
 
-// Add click burst animation
+// Add click burst animation (gentle floating effect)
 function addClickBurst(x, y) {
-  // Create burst element
-  const burst = document.createElement('div');
-  burst.classList.add('click-burst');
+  // Create floating particles instead of a burst
+  const numParticles = 6; // Fewer particles for a gentler effect
   
-  // Position at click coordinates
-  burst.style.left = `${x}px`;
-  burst.style.top = `${y}px`;
+  for (let i = 0; i < numParticles; i++) {
+    // Create particle element
+    const particle = document.createElement('div');
+    particle.classList.add('cursor-particle');
+    
+    // Random size for each particle
+    const size = 5 + Math.random() * 10;
+    particle.style.width = `${size}px`;
+    particle.style.height = `${size}px`;
+    
+    // Language-based colors (using a different color for each particle)
+    const colors = [
+      '#ff7675', // Red (English)
+      '#74b9ff', // Blue (Spanish) 
+      '#55efc4', // Green (French)
+      '#ffeaa7', // Yellow (German)
+      '#a29bfe', // Purple (Japanese)
+      '#fd79a8', // Pink (Chinese)
+      '#00cec9'  // Teal (Russian)
+    ];
+    
+    particle.style.backgroundColor = colors[i % colors.length];
+    
+    // Position at click coordinates
+    particle.style.left = `${x}px`;
+    particle.style.top = `${y}px`;
+    
+    // Set random floating animation
+    const angle = Math.random() * Math.PI * 2; // Random direction
+    const distance = 20 + Math.random() * 40; // Random distance
+    const duration = 0.8 + Math.random() * 0.8; // Random duration
+    
+    particle.style.transition = `
+      transform ${duration}s ease-out,
+      opacity ${duration}s ease-out
+    `;
+    
+    // Add to DOM
+    document.body.appendChild(particle);
+    
+    // Start animation after a tiny delay (for browser to process)
+    setTimeout(() => {
+      particle.style.transform = `
+        translate(
+          ${Math.cos(angle) * distance}px,
+          ${Math.sin(angle) * distance - 30}px
+        )
+        scale(0.5)
+      `;
+      particle.style.opacity = 0;
+    }, 5);
+    
+    // Remove after animation completes
+    setTimeout(() => {
+      particle.remove();
+    }, duration * 1000);
+  }
   
-  // Add to DOM
-  document.body.appendChild(burst);
-  
-  // Remove after animation completes
-  setTimeout(() => {
-    burst.remove();
-  }, 1000);
+  // Only create 3D burst effect when clicking on interactive elements
+  if (cursorEnlarged && window.threeEffects) {
+    window.threeEffects.createStarBurst(x, y);
+  }
 }
 
 // Initialize when document is loaded

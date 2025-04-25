@@ -433,11 +433,11 @@ function createStarBurst(x, y) {
     vertexShader: `
       attribute float size;
       attribute vec3 color;
-      varying vec3 vColor;
+      varying vec3 vParticleColor;
       uniform float time;
       
       void main() {
-        vColor = color;
+        vParticleColor = color;
         
         // Calculate outward movement
         vec3 pos = position;
@@ -457,14 +457,14 @@ function createStarBurst(x, y) {
     fragmentShader: `
       uniform sampler2D pointTexture;
       uniform float time;
-      varying vec3 vColor;
+      varying vec3 vParticleColor;
       
       void main() {
         if (length(gl_PointCoord - vec2(0.5)) > 0.5) discard; // Circle shape
         
         vec4 texColor = texture2D(pointTexture, gl_PointCoord);
         float opacity = (1.0 - time) * texColor.a;
-        gl_FragColor = vec4(vColor, opacity);
+        gl_FragColor = vec4(vParticleColor, opacity);
       }
     `,
     blending: THREE.AdditiveBlending,
