@@ -119,14 +119,20 @@ function createEarthAndMoon() {
   earthGroup = new THREE.Group();
   scene.add(earthGroup);
   
+  // Load Earth texture
+  const textureLoader = new THREE.TextureLoader();
+  const earthTexture = textureLoader.load('/static/images/textures/earth_map.png');
+  const moonTexture = textureLoader.load('/static/images/textures/moon_map.png');
+  
   // Earth geometry
   const earthGeometry = new THREE.SphereGeometry(8, 64, 64);
   
-  // Create basic materials for Earth (they'll be updated with textures later)
+  // Create Earth material with texture
   const earthMaterial = new THREE.MeshPhongMaterial({
-    color: 0x2233ff,
+    map: earthTexture,
     shininess: 25,
-    transparent: true
+    specular: 0x333333,
+    bumpScale: 0.5
   });
   
   // Create Earth mesh
@@ -170,8 +176,9 @@ function createEarthAndMoon() {
   // Moon geometry
   const moonGeometry = new THREE.SphereGeometry(2, 32, 32);
   const moonMaterial = new THREE.MeshPhongMaterial({
-    color: 0xdddddd,
-    shininess: 5
+    map: moonTexture,
+    shininess: 5,
+    bumpScale: 0.2
   });
   
   // Create Moon mesh
@@ -188,11 +195,17 @@ function createEarthAndMoon() {
   const cloudMaterial = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.2
+    opacity: 0.2,
+    blending: THREE.AdditiveBlending
   });
   
   const clouds = new THREE.Mesh(cloudGeometry, cloudMaterial);
   earth.add(clouds);
+  
+  // Create lighting for Earth - directional light to simulate sun
+  const sunLight = new THREE.DirectionalLight(0xffffff, 2);
+  sunLight.position.set(30, 10, 30);
+  earthGroup.add(sunLight);
   
   // Add shimmer to the atmosphere
   const shimmerGeometry = new THREE.SphereGeometry(9, 16, 16);
