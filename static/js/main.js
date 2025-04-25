@@ -644,6 +644,56 @@ function deleteSummary(summaryId, element) {
     });
 }
 
+// Function to update cursor color based on selected language
+function updateCursorForLanguage(lang) {
+    // Get the main cursor element
+    const mainCursor = document.querySelector('.custom-cursor');
+    if (!mainCursor) return;
+    
+    // Remove any existing language classes
+    mainCursor.classList.remove('en', 'es', 'fr', 'de', 'ja', 'zh', 'ru');
+    
+    // Add class based on language code (use two-letter code only)
+    const langCode = lang.substring(0, 2);
+    
+    // Only add class for supported language colors
+    const supportedLangs = ['en', 'es', 'fr', 'de', 'ja', 'zh', 'ru'];
+    if (supportedLangs.includes(langCode)) {
+        mainCursor.classList.add(langCode);
+    } else {
+        // Default to English if not supported
+        mainCursor.classList.add('en');
+    }
+    
+    // Update cursor trails colors too
+    updateCursorTrailColors(langCode);
+}
+
+// Update cursor trail elements with color matching the language
+function updateCursorTrailColors(langCode) {
+    const trailElements = document.querySelectorAll('.cursor-trail');
+    if (!trailElements.length) return;
+    
+    // Define colors for different languages
+    const colors = {
+        'en': 'rgba(255, 118, 117, 0.4)', // Red (English)
+        'es': 'rgba(116, 185, 255, 0.4)', // Blue (Spanish)
+        'fr': 'rgba(85, 239, 196, 0.4)',  // Green (French)
+        'de': 'rgba(255, 234, 167, 0.4)', // Yellow (German)
+        'ja': 'rgba(162, 155, 254, 0.4)', // Purple (Japanese)
+        'zh': 'rgba(253, 121, 168, 0.4)', // Pink (Chinese)
+        'ru': 'rgba(0, 206, 201, 0.4)'    // Teal (Russian)
+    };
+    
+    // Get color based on language code or default to English
+    const color = colors[langCode] || colors['en'];
+    
+    // Apply color to all trail elements
+    trailElements.forEach(trail => {
+        trail.style.backgroundColor = color;
+    });
+}
+
 // Define supported languages (same as in the backend)
 const SUPPORTED_LANGUAGES = {
     'en': {'name': 'English', 'flag': '🇬🇧'},
@@ -666,10 +716,39 @@ const SUPPORTED_LANGUAGES = {
     'pl': {'name': 'Polish', 'flag': '🇵🇱'},
 };
 
+// Initialize language select dropdowns with cursor color effects
+function initializeLanguageSelects() {
+    // Find all language select dropdowns
+    const languageSelects = document.querySelectorAll('select[name="target_lang"], select[name="preferred_lang"]');
+    
+    languageSelects.forEach(select => {
+        // Set initial cursor color based on current value
+        if (select.value) {
+            updateCursorForLanguage(select.value);
+        }
+        
+        // Add change event listener
+        select.addEventListener('change', function() {
+            const selectedLang = this.value;
+            
+            // Sync other language selects to the same value for consistent UX
+            languageSelects.forEach(otherSelect => {
+                if (otherSelect !== this && otherSelect.value !== selectedLang) {
+                    otherSelect.value = selectedLang;
+                }
+            });
+            
+            // Update cursor color based on the selected language
+            updateCursorForLanguage(selectedLang);
+        });
+    });
+}
+
 // Export functions for external use
 window.appFunctions = {
     getSummaryFromHistory,
     deleteSummary,
     copySummaryToClipboard,
-    playAudioSummary
+    playAudioSummary,
+    updateCursorForLanguage
 };
