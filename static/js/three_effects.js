@@ -74,10 +74,12 @@ function createStars() {
 
   // Create materials with different colors for variation
   const starMaterials = [
-    new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    new THREE.MeshBasicMaterial({ color: 0xadd8e6 }), // Light blue
-    new THREE.MeshBasicMaterial({ color: 0xffe4e1 }), // Misty rose
-    new THREE.MeshBasicMaterial({ color: 0xe6e6fa })  // Lavender
+    new THREE.MeshBasicMaterial({ color: 0xffffff }), // White
+    new THREE.MeshBasicMaterial({ color: 0x00ff88 }), // Neon green
+    new THREE.MeshBasicMaterial({ color: 0xff1493 }), // Deep pink
+    new THREE.MeshBasicMaterial({ color: 0x4169e1 }), // Royal blue
+    new THREE.MeshBasicMaterial({ color: 0xffd700 }), // Gold
+    new THREE.MeshBasicMaterial({ color: 0xff4500 })  // Orange red
   ];
 
   for (let i = 0; i < numStars; i++) {
