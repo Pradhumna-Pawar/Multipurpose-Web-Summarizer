@@ -1,13 +1,16 @@
 /**
  * Three.js 3D background and effects for the summarization platform
+ * Enhanced with Earth, Moon, and futuristic space effects
  */
 
 // Store references to scene objects
 let scene, camera, renderer, starField, clock;
+let earth, moon, earthGroup;
 const stars = [];
-const numStars = 1500;
+const numStars = 3000; // Increased star count for more dramatic effect
 const mousePosition = { x: 0, y: 0 };
 let isInitialized = false;
+let initialLoadAnimation = true;
 
 // Initialize the 3D scene
 function initThreeScene() {
@@ -42,9 +45,12 @@ function initThreeScene() {
   scene.add(ambientLight);
   
   // Add directional light
-  const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+  const directionalLight = new THREE.DirectionalLight(0xffffff, 1.5);
   directionalLight.position.set(1, 1, 1);
   scene.add(directionalLight);
+  
+  // Create Earth and Moon
+  createEarthAndMoon();
   
   // Start animation loop
   animate();
@@ -107,6 +113,127 @@ function createStars() {
   scene.add(starField);
 }
 
+// Create Earth and Moon objects
+function createEarthAndMoon() {
+  // Create earth group to hold both objects
+  earthGroup = new THREE.Group();
+  scene.add(earthGroup);
+  
+  // Earth geometry
+  const earthGeometry = new THREE.SphereGeometry(8, 64, 64);
+  
+  // Create basic materials for Earth (they'll be updated with textures later)
+  const earthMaterial = new THREE.MeshPhongMaterial({
+    color: 0x2233ff,
+    shininess: 25,
+    transparent: true
+  });
+  
+  // Create Earth mesh
+  earth = new THREE.Mesh(earthGeometry, earthMaterial);
+  earth.position.set(-80, 10, -100); // Initially off-screen
+  earthGroup.add(earth);
+  
+  // Create atmosphere glow
+  const atmosphereGeometry = new THREE.SphereGeometry(8.2, 64, 64);
+  const atmosphereMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      glowColor: { value: new THREE.Color(0x00b3ff) },
+      viewVector: { value: camera.position }
+    },
+    vertexShader: `
+      uniform vec3 viewVector;
+      varying float intensity;
+      void main() {
+        vec3 vNormal = normalize(normalMatrix * normal);
+        vec3 vNormel = normalize(normalMatrix * viewVector);
+        intensity = pow(0.6 - dot(vNormal, vNormel), 2.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 glowColor;
+      varying float intensity;
+      void main() {
+        vec3 glow = glowColor * intensity;
+        gl_FragColor = vec4(glow, intensity * 0.7);
+      }
+    `,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    transparent: true
+  });
+  
+  const atmosphere = new THREE.Mesh(atmosphereGeometry, atmosphereMaterial);
+  earth.add(atmosphere);
+  
+  // Moon geometry
+  const moonGeometry = new THREE.SphereGeometry(2, 32, 32);
+  const moonMaterial = new THREE.MeshPhongMaterial({
+    color: 0xdddddd,
+    shininess: 5
+  });
+  
+  // Create Moon mesh
+  moon = new THREE.Mesh(moonGeometry, moonMaterial);
+  moon.position.set(20, 0, 0); // Position relative to Earth
+  earthGroup.add(moon);
+  
+  // Apply a small random rotation to make it more natural
+  earth.rotation.y = Math.random() * Math.PI;
+  moon.rotation.y = Math.random() * Math.PI;
+  
+  // Create cloud layer for Earth
+  const cloudGeometry = new THREE.SphereGeometry(8.1, 64, 64);
+  const cloudMaterial = new THREE.MeshPhongMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.2
+  });
+  
+  const clouds = new THREE.Mesh(cloudGeometry, cloudMaterial);
+  earth.add(clouds);
+  
+  // Add shimmer to the atmosphere
+  const shimmerGeometry = new THREE.SphereGeometry(9, 16, 16);
+  const shimmerMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      time: { value: 0 }
+    },
+    vertexShader: `
+      uniform float time;
+      varying vec2 vUv;
+      varying vec3 vPosition;
+      void main() {
+        vUv = uv;
+        vPosition = position;
+        vec3 pos = position;
+        // Add subtle wave effect
+        pos.x += sin(pos.y * 4.0 + time) * 0.1;
+        pos.y += cos(pos.x * 4.0 + time) * 0.1;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float time;
+      varying vec2 vUv;
+      varying vec3 vPosition;
+      void main() {
+        // Create shimmer effect
+        float noise = fract(sin(dot(vUv, vec2(12.9898, 78.233))) * 43758.5453123);
+        float shimmer = noise * 0.1 + 0.15 * sin(time + length(vPosition) * 10.0);
+        gl_FragColor = vec4(0.3, 0.6, 1.0, shimmer);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide
+  });
+  
+  const shimmer = new THREE.Mesh(shimmerGeometry, shimmerMaterial);
+  earth.add(shimmer);
+}
+
 // Animation loop
 function animate() {
   requestAnimationFrame(animate);
@@ -132,6 +259,50 @@ function animate() {
   camera.position.y += (-mousePosition.y * 0.01 - camera.position.y) * 0.01;
   camera.lookAt(scene.position);
   
+  // Animate Earth and Moon if they exist
+  if (earth && earthGroup) {
+    // Only animate Earth once it's visible
+    if (initialLoadAnimation) {
+      // Animate Earth coming into view
+      earth.position.x += ((-30) - earth.position.x) * 0.01;
+      earth.position.y += ((0) - earth.position.y) * 0.01;
+      earth.position.z += ((-80) - earth.position.z) * 0.01;
+      
+      // When Earth is close to target position, end initial animation
+      if (Math.abs(earth.position.x - (-30)) < 1) {
+        initialLoadAnimation = false;
+      }
+    } else {
+      // Earth rotation
+      earth.rotation.y += 0.001;
+      
+      // Rotate Earth based on mouse position (slightly)
+      earth.rotation.x = mousePosition.y * 0.05;
+      
+      // Moon orbit
+      const moonSpeed = 0.2;
+      moon.position.x = Math.cos(elapsedTime * moonSpeed) * 20;
+      moon.position.z = Math.sin(elapsedTime * moonSpeed) * 20;
+      
+      // Moon rotation
+      moon.rotation.y += 0.003;
+    }
+    
+    // Update atmosphere shader uniforms if they exist
+    earth.children.forEach(child => {
+      if (child.material && child.material.uniforms && child.material.uniforms.time) {
+        child.material.uniforms.time.value = elapsedTime;
+      }
+      if (child.material && child.material.uniforms && child.material.uniforms.viewVector) {
+        child.material.uniforms.viewVector.value = camera.position;
+      }
+    });
+    
+    // Hover earth group with mouse
+    earthGroup.rotation.x = mousePosition.y * 0.2;
+    earthGroup.rotation.y = mousePosition.x * 0.2;
+  }
+  
   renderer.render(scene, camera);
 }
 
@@ -149,7 +320,7 @@ function onMouseMove(event) {
   mousePosition.y = (event.clientY / window.innerHeight) * 2 - 1;
 }
 
-// Call this function to add a temporarily brighter burst of stars
+// Call this function to add a futuristic burst of particles
 function createStarBurst(x, y) {
   // Convert screen coordinates to 3D space
   const vector = new THREE.Vector3(
@@ -163,70 +334,169 @@ function createStarBurst(x, y) {
   const distance = 30; // Distance from camera
   const pos = camera.position.clone().add(dir.multiplyScalar(distance));
   
-  // Create burst of small stars
-  const burstGeometry = new THREE.SphereGeometry(0.05, 4, 4);
-  const burstMaterial = new THREE.MeshBasicMaterial({ 
-    color: 0xffffff,
+  // Create a shockwave effect
+  const shockwaveGeometry = new THREE.RingGeometry(0.1, 3, 32);
+  const shockwaveMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      time: { value: 0 },
+      color: { value: new THREE.Color(0x00ffff) }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float time;
+      uniform vec3 color;
+      varying vec2 vUv;
+      void main() {
+        float intensity = 1.0 - time * 2.0;
+        float alpha = intensity * (1.0 - abs(vUv.x - 0.5) * 2.0);
+        gl_FragColor = vec4(color, alpha * 0.7);
+      }
+    `,
     transparent: true,
-    opacity: 1
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
   });
   
-  const numBurstStars = 20;
-  const burstStars = [];
+  const shockwave = new THREE.Mesh(shockwaveGeometry, shockwaveMaterial);
+  shockwave.position.copy(pos);
+  shockwave.lookAt(camera.position);
+  scene.add(shockwave);
   
-  for (let i = 0; i < numBurstStars; i++) {
-    const burstStar = new THREE.Mesh(burstGeometry, burstMaterial.clone());
-    burstStar.position.copy(pos);
+  // Create futuristic particle burst
+  const particleCount = 60;
+  const burstGeometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(particleCount * 3);
+  const colors = new Float32Array(particleCount * 3);
+  const sizes = new Float32Array(particleCount);
+  
+  // Particle colors with futuristic scheme
+  const colorOptions = [
+    new THREE.Color(0x00ffff), // Cyan
+    new THREE.Color(0xff00ff), // Magenta
+    new THREE.Color(0x00ff00), // Green
+    new THREE.Color(0xffff00), // Yellow
+    new THREE.Color(0x0088ff)  // Blue
+  ];
+  
+  // Initialize particles
+  for (let i = 0; i < particleCount; i++) {
+    // Random position around the burst point
+    const offset = 0.5;
+    const x = pos.x + (Math.random() - 0.5) * offset;
+    const y = pos.y + (Math.random() - 0.5) * offset;
+    const z = pos.z + (Math.random() - 0.5) * offset;
     
-    // Random direction
-    const speed = 0.2 + Math.random() * 0.3;
-    const direction = new THREE.Vector3(
-      Math.random() * 2 - 1,
-      Math.random() * 2 - 1,
-      Math.random() * 2 - 1
-    ).normalize();
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = z;
     
-    burstStar.userData = {
-      velocity: direction.multiplyScalar(speed),
-      life: 1.0
-    };
+    // Random size
+    sizes[i] = Math.random() * 2 + 1;
     
-    scene.add(burstStar);
-    burstStars.push(burstStar);
+    // Random color from options
+    const color = colorOptions[Math.floor(Math.random() * colorOptions.length)];
+    colors[i * 3] = color.r;
+    colors[i * 3 + 1] = color.g;
+    colors[i * 3 + 2] = color.b;
   }
   
-  // Animate the burst
-  function animateBurst() {
-    let hasActiveStars = false;
-    
-    burstStars.forEach(star => {
-      if (star.userData.life > 0) {
-        // Move star
-        star.position.add(star.userData.velocity);
+  burstGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  burstGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  burstGeometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+  
+  // Use a custom shader for better-looking particles
+  const particleMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      time: { value: 0 },
+      pointTexture: { value: new THREE.TextureLoader().load('/static/images/particle.png') }
+    },
+    vertexShader: `
+      attribute float size;
+      attribute vec3 color;
+      varying vec3 vColor;
+      uniform float time;
+      
+      void main() {
+        vColor = color;
         
-        // Reduce life
-        star.userData.life -= 0.02;
+        // Calculate outward movement
+        vec3 pos = position;
+        vec3 toCenter = normalize(position - vec3(0.0));
+        float speedFactor = fract(sin(dot(position, vec3(12.9898, 78.233, 45.164))) * 43758.5453);
+        pos += toCenter * time * 10.0 * speedFactor;
         
-        // Update opacity
-        star.material.opacity = star.userData.life;
+        // Add some wave effect
+        pos.x += sin(time * 5.0 + position.z * 0.5) * 0.2;
+        pos.y += cos(time * 5.0 + position.x * 0.5) * 0.2;
         
-        hasActiveStars = true;
-      } else if (star.parent) {
-        // Remove star when life is over
-        scene.remove(star);
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        gl_PointSize = size * (5.0 / -mvPosition.z) * (1.0 - time * 0.7);
+        gl_Position = projectionMatrix * mvPosition;
       }
-    });
+    `,
+    fragmentShader: `
+      uniform sampler2D pointTexture;
+      uniform float time;
+      varying vec3 vColor;
+      
+      void main() {
+        if (length(gl_PointCoord - vec2(0.5)) > 0.5) discard; // Circle shape
+        
+        vec4 texColor = texture2D(pointTexture, gl_PointCoord);
+        float opacity = (1.0 - time) * texColor.a;
+        gl_FragColor = vec4(vColor, opacity);
+      }
+    `,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    vertexColors: true
+  });
+  
+  const particles = new THREE.Points(burstGeometry, particleMaterial);
+  scene.add(particles);
+  
+  // Animate the burst
+  let burstTime = 0;
+  const burstDuration = 1.5; // seconds
+  
+  function animateBurst() {
+    burstTime += 0.016; // Roughly 60fps
     
-    if (hasActiveStars) {
+    // Expand and fade shockwave
+    if (shockwave) {
+      shockwave.scale.x = 1 + burstTime * 10;
+      shockwave.scale.y = 1 + burstTime * 10;
+      shockwave.material.uniforms.time.value = burstTime / burstDuration;
+    }
+    
+    // Update particle animation
+    if (particles) {
+      particles.material.uniforms.time.value = burstTime / burstDuration;
+    }
+    
+    // End animation when complete
+    if (burstTime < burstDuration) {
       requestAnimationFrame(animateBurst);
     } else {
-      // Clean up when all stars are gone
-      burstStars.forEach(star => {
-        if (star.parent) scene.remove(star);
-      });
+      // Clean up when animation is done
+      scene.remove(shockwave);
+      scene.remove(particles);
+      if (shockwave.material) shockwave.material.dispose();
+      if (shockwave.geometry) shockwave.geometry.dispose();
+      if (particles.material) particles.material.dispose();
+      if (particles.geometry) particles.geometry.dispose();
     }
   }
   
+  // Start the animation
   animateBurst();
 }
 
