@@ -62,17 +62,17 @@ def register():
         
         if password != confirm_password:
             flash('Passwords do not match', 'danger')
-            return render_template('register.html')
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
         
         existing_user = User.query.filter_by(username=username).first()
         if existing_user:
             flash('Username already exists', 'danger')
-            return render_template('register.html')
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
         
         existing_email = User.query.filter_by(email=email).first()
         if existing_email:
             flash('Email already registered', 'danger')
-            return render_template('register.html')
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
         
         new_user = User(username=username, email=email, preferred_lang=preferred_lang, avatar_color=avatar_color)
         new_user.set_password(password)
@@ -134,7 +134,7 @@ def history():
                                   .order_by(SummaryHistory.created_at.desc())\
                                   .paginate(page=page, per_page=per_page)
     
-    return render_template('history.html', summaries=summaries)
+    return render_template('history.html', summaries=summaries, languages=SUPPORTED_LANGUAGES)
 
 @app.route('/summarize/youtube', methods=['POST'])
 @login_required
@@ -336,8 +336,8 @@ def get_languages():
 
 @app.errorhandler(404)
 def page_not_found(e):
-    return render_template('404.html'), 404
+    return render_template('404.html', languages=SUPPORTED_LANGUAGES), 404
 
 @app.errorhandler(500)
 def server_error(e):
-    return render_template('500.html'), 500
+    return render_template('500.html', languages=SUPPORTED_LANGUAGES), 500

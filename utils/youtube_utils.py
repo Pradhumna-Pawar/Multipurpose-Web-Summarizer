@@ -150,7 +150,8 @@ def get_youtube_transcript(video_id, target_language='en'):
         try:
             transcript = transcript_list.find_transcript([target_language])
             transcript_data = transcript.fetch()
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Couldn't find transcript in {target_language}: {str(e)}")
             # If not available, get any transcript and translate it
             try:
                 # Try English first (most common)
@@ -158,7 +159,8 @@ def get_youtube_transcript(video_id, target_language='en'):
                 if target_language != 'en':
                     transcript = transcript.translate(target_language)
                 transcript_data = transcript.fetch()
-            except Exception:
+            except Exception as e:
+                logger.warning(f"Couldn't find English transcript: {str(e)}")
                 # Get any available transcript and translate it
                 transcript = next(iter(transcript_list))
                 if target_language != transcript.language_code:
@@ -166,7 +168,25 @@ def get_youtube_transcript(video_id, target_language='en'):
                 transcript_data = transcript.fetch()
         
         # Extract text from transcript data
-        transcript_text = ' '.join([item['text'] for item in transcript_data])
+        # Handle different formats of transcript data (list of dicts or FetchedTranscriptSnippet objects)
+        if isinstance(transcript_data, list) and isinstance(transcript_data[0], dict):
+            # Standard format: list of dictionaries with 'text' field
+            transcript_text = ' '.join(item['text'] for item in transcript_data)
+        else:
+            # For FetchedTranscriptSnippet objects or other formats
+            try:
+                # Try to access text attribute directly
+                texts = []
+                for item in transcript_data:
+                    if hasattr(item, 'text'):
+                        texts.append(item.text)
+                    elif isinstance(item, dict) and 'text' in item:
+                        texts.append(item['text'])
+                transcript_text = ' '.join(texts)
+            except Exception as e:
+                logger.error(f"Error processing transcript data: {str(e)}")
+                # As a last resort, convert the whole transcript to string
+                transcript_text = str(transcript_data)
         
         # Get video title
         video_title = get_video_title(video_id)
