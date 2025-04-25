@@ -52,7 +52,11 @@ def register():
     if current_user.is_authenticated:
         return redirect(url_for('dashboard'))
     
-    if request.method == 'POST':
+    # Create a form object for CSRF protection
+    from flask_wtf import FlaskForm
+    form = FlaskForm()
+    
+    if request.method == 'POST' and form.validate_on_submit():
         username = request.form.get('username')
         email = request.form.get('email')
         password = request.form.get('password')
@@ -62,17 +66,17 @@ def register():
         
         if password != confirm_password:
             flash('Passwords do not match', 'danger')
-            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES, form=form)
         
         existing_user = User.query.filter_by(username=username).first()
         if existing_user:
             flash('Username already exists', 'danger')
-            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES, form=form)
         
         existing_email = User.query.filter_by(email=email).first()
         if existing_email:
             flash('Email already registered', 'danger')
-            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES, form=form)
         
         new_user = User(username=username, email=email, preferred_lang=preferred_lang, avatar_color=avatar_color)
         new_user.set_password(password)
@@ -83,7 +87,7 @@ def register():
         flash('Registration successful! Please login.', 'success')
         return redirect(url_for('login'))
     
-    return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+    return render_template('register.html', languages=SUPPORTED_LANGUAGES, form=form)
 
 @app.route('/logout')
 @login_required
