@@ -295,6 +295,11 @@ function updateSummaryCard(data) {
         window.appAnimations.playSummaryAnimation();
     }
     
+    // Generate word cloud from summary
+    if (window.wordCloud) {
+        window.wordCloud.generate(data.summary);
+    }
+    
     // Scroll to the summary card
     setTimeout(() => {
         summaryCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -558,6 +563,11 @@ function getSummaryFromHistory(summaryId) {
             // Animate the summary card
             if (window.appAnimations) {
                 window.appAnimations.playSummaryAnimation();
+            }
+            
+            // Generate word cloud from summary
+            if (window.wordCloud && data.summary) {
+                window.wordCloud.generate(data.summary);
             }
             
             // Scroll to the summary card

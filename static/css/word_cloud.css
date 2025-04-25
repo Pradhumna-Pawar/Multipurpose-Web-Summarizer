@@ -1,0 +1,68 @@
+/**
+ * Styles for Word Cloud Visualization
+ */
+
+.word-cloud-container {
+    width: 100%;
+    height: 250px;
+    margin-top: 20px;
+    background-color: rgba(248, 249, 250, 0.5);
+    border-radius: 0.5rem;
+    overflow: hidden;
+    position: relative;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
+    transition: all 0.3s ease;
+}
+
+.word-cloud-container:hover {
+    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
+}
+
+.word-cloud-container svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.word-cloud-container svg text {
+    cursor: pointer;
+    transition: font-size 0.2s ease-in-out;
+}
+
+.word-cloud-container svg text:hover {
+    fill: #007bff !important;
+}
+
+.summary-card h5.text-center {
+    color: #495057;
+    margin-top: 1.5rem;
+    font-weight: 500;
+    font-size: 1.1rem;
+    transition: color 0.3s ease;
+}
+
+.summary-card h5.text-center:hover {
+    color: #007bff;
+}
+
+/* Make sure text is crisp and clear */
+.word-cloud-container svg text {
+    text-rendering: optimizeLegibility;
+}
+
+/* Dark mode support */
+@media (prefers-color-scheme: dark) {
+    .word-cloud-container {
+        background-color: rgba(33, 37, 41, 0.5);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    
+    .summary-card h5.text-center {
+        color: #e9ecef;
+    }
+    
+    .word-cloud-container svg text:hover {
+        fill: #0d6efd !important;
+    }
+}
