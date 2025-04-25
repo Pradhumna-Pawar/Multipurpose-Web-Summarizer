@@ -1,0 +1,1640 @@
+import os
+import re
+import logging
+import threading
+import datetime
+import requests
+from io import BytesIO
+from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_file
+from flask_sqlalchemy import SQLAlchemy
+from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user, current_user
+from werkzeug.security import generate_password_hash, check_password_hash
+from flask_migrate import Migrate
+from flask_wtf.csrf import CSRFProtect
+from langdetect import detect
+from PyPDF2 import PdfReader
+
+# Configure logging
+logging.basicConfig(level=logging.DEBUG)
+logger = logging.getLogger(__name__)
+
+# Initialize Flask app
+app = Flask(__name__)
+app.secret_key = os.environ.get('SESSION_SECRET', 'dev-secret-key')
+
+# Database configuration
+database_url = os.environ.get('DATABASE_URL')
+if database_url and database_url.startswith('postgres://'):
+    database_url = database_url.replace('postgres://', 'postgresql://')
+app.config['SQLALCHEMY_DATABASE_URI'] = database_url or 'sqlite:///users.db'
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
+if not app.config['SQLALCHEMY_DATABASE_URI'].startswith('sqlite'):
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        "pool_recycle": 300,
+        "pool_pre_ping": True,
+    }
+app.config['WTF_CSRF_ENABLED'] = True
+app.config['WTF_CSRF_TIME_LIMIT'] = 3600
+
+# Initialize extensions
+db = SQLAlchemy(app)
+migrate = Migrate(app, db)
+login_manager = LoginManager(app)
+login_manager.login_view = 'login'
+csrf = CSRFProtect(app)
+
+# Check for ML dependencies
+try:
+    from transformers import PegasusTokenizer, PegasusForConditionalGeneration
+    ML_AVAILABLE = True
+except ImportError:
+    ML_AVAILABLE = False
+    logger.warning("Machine learning libraries not available. Using mock models.")
+
+# User model
+class User(UserMixin, db.Model):
+    __tablename__ = 'users'
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(100), unique=True, nullable=False)
+    password_hash = db.Column(db.String(200), nullable=False)
+    preferred_lang = db.Column(db.String(2), default='en')
+    created_at = db.Column(db.DateTime, default=db.func.current_timestamp())
+    avatar_color = db.Column(db.String(20), default='#007bff')
+    summaries = db.relationship('SummaryHistory', backref='user', lazy='dynamic')
+
+    def set_password(self, password):
+        self.password_hash = generate_password_hash(password)
+
+    def check_password(self, password):
+        return check_password_hash(self.password_hash, password)
+
+class SummaryHistory(db.Model):
+    __tablename__ = 'summary_history'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    source_type = db.Column(db.String(20), nullable=False)
+    source_url = db.Column(db.Text)
+    title = db.Column(db.String(255))
+    summary = db.Column(db.Text, nullable=False)
+    language = db.Column(db.String(2), nullable=False)
+    created_at = db.Column(db.DateTime, default=db.func.current_timestamp())
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'source_type': self.source_type,
+            'source_url': self.source_url,
+            'title': self.title,
+            'summary': self.summary,
+            'language': self.language,
+            'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S')
+        }
+
+@login_manager.user_loader
+def load_user(user_id):
+    return User.query.get(int(user_id))
+
+# Mock classes for development
+class MockPegasusTokenizer:
+    @staticmethod
+    def from_pretrained(model_name):
+        return MockPegasusTokenizer()
+
+    def __call__(self, text_list, **kwargs):
+        self._current_text = text_list[0] if isinstance(text_list, list) else text_list
+
+        class MockInputs:
+            def __init__(self):
+                self.input_ids = [list(range(10))]
+
+        return MockInputs()
+
+    def decode(self, token_ids, skip_special_tokens=True, **kwargs):
+        text = getattr(self, '_current_text', '')
+        if not text:
+            return "No text available for summarization."
+        sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if s.strip()]
+        summary = '. '.join(sentences[:3])
+        return summary + ('.' if not summary.endswith('.') else '')
+
+class MockPegasusModel:
+    @staticmethod
+    def from_pretrained(model_name):
+        return MockPegasusModel()
+
+    def generate(self, input_ids, **kwargs):
+        return [[1, 2, 3, 4, 5]]
+
+    def __call__(self, text_list, **kwargs):
+        return self.generate(None)
+
+# Use mock or real implementations
+if not ML_AVAILABLE:
+    PegasusTokenizer = MockPegasusTokenizer
+    PegasusForConditionalGeneration = MockPegasusModel
+    logger.warning("Using mock models - summaries will be basic extracts")
+
+try:
+    from youtube_transcript_api import YouTubeTranscriptApi
+except ImportError:
+    logger.warning("Using mock YouTube transcript API")
+    class MockTranscriptAPI:
+        @staticmethod
+        def list_transcripts(video_id):
+            # Simulate some videos not having transcripts
+            if video_id and video_id.endswith('0'):
+                # Simulate a video with no transcripts
+                raise Exception("No transcripts found for this video")
+            return MockTranscriptList()
+
+        @staticmethod
+        def get_transcript(video_id, languages=None):
+            # Simulate some videos not having transcripts
+            if video_id and video_id.endswith('0'):
+                # Simulate a video with no transcripts
+                raise Exception("No transcripts found for this video")
+                
+            if not languages:
+                return [{'text': 'Mock transcript text for testing purposes.', 'start': 0, 'duration': 10}]
+            
+            # Try to match requested languages
+            if 'en' in languages:
+                return [{'text': 'Mock English transcript text for testing purposes. This is a longer transcript with multiple sentences to better simulate real content. The mock transcript contains enough text to generate a meaningful summary.', 'start': 0, 'duration': 10}]
+            elif 'es' in languages:
+                return [{'text': 'Texto de transcripción simulado en español para pruebas. Este es un texto más largo con varias frases para simular mejor el contenido real. La transcripción simulada contiene suficiente texto para generar un resumen significativo.', 'start': 0, 'duration': 10}]
+            elif 'fr' in languages:
+                return [{'text': 'Texte de transcription simulé en français à des fins de test. Ceci est un texte plus long avec plusieurs phrases pour mieux simuler le contenu réel. La transcription simulée contient suffisamment de texte pour générer un résumé significatif.', 'start': 0, 'duration': 10}]
+            else:
+                # For any other language, return a mock transcript
+                return [{'text': f'Mock transcript text in {languages[0]} for testing purposes. This is a longer transcript with multiple sentences to better simulate real content. The mock transcript contains enough text to generate a meaningful summary.', 'start': 0, 'duration': 10}]
+
+    class MockTranscriptList:
+        def __init__(self):
+            self.transcripts = [
+                MockTranscript('en', 'English', False),
+                MockTranscript('es', 'Spanish', True),
+                MockTranscript('fr', 'French', True)
+            ]
+        
+        def __iter__(self):
+            return iter(self.transcripts)
+            
+        def find_transcript(self, language_codes):
+            for transcript in self.transcripts:
+                if transcript.language_code in language_codes:
+                    return transcript
+            return self.transcripts[0]  # Default to English
+
+        def find_generated_transcript(self, language_codes):
+            for transcript in self.transcripts:
+                if transcript.language_code in language_codes and transcript.is_generated:
+                    return transcript
+            return self.transcripts[0]  # Default to English
+
+    class MockTranscript:
+        def __init__(self, language_code='en', language='English', is_generated=False):
+            self.language_code = language_code
+            self.language = language
+            self.is_generated = is_generated
+            self.is_translatable = True
+            
+        def fetch(self):
+            # Simulate longer, more realistic transcripts
+            if self.language_code == 'en':
+                text = f'Mock transcript text in {self.language}. This is a longer transcript with multiple sentences to better simulate real content. The mock transcript contains enough text to generate a meaningful summary.'
+            elif self.language_code == 'es':
+                text = f'Texto de transcripción simulado en {self.language}. Este es un texto más largo con varias frases para simular mejor el contenido real. La transcripción simulada contiene suficiente texto para generar un resumen significativo.'
+            elif self.language_code == 'fr':
+                text = f'Texte de transcription simulé en {self.language}. Ceci est un texte plus long avec plusieurs phrases pour mieux simuler le contenu réel. La transcription simulée contient suffisamment de texte pour générer un résumé significatif.'
+            else:
+                text = f'Mock transcript text in {self.language}. This is a longer transcript with multiple sentences to better simulate real content. The mock transcript contains enough text to generate a meaningful summary.'
+                
+            return [{'text': text, 'start': 0, 'duration': 10}]
+
+        def translate(self, language):
+            # Simulate translation failures for some languages
+            if language not in SUPPORTED_LANGUAGES:
+                raise Exception(f"Translation to {language} is not supported")
+                
+            return MockTranscript(language, SUPPORTED_LANGUAGES.get(language, {}).get('name', 'Unknown'), True)
+
+    YouTubeTranscriptApi = MockTranscriptAPI
+
+try:
+    from gtts import gTTS
+except ImportError:
+    logger.warning("Using mock text-to-speech")
+    class MockGTTS:
+        def __init__(self, text, lang):
+            self.text = text
+            self.lang = lang
+
+        def save(self, filename):
+            with open(filename, 'wb') as f:
+                f.write(b"Mock audio file")
+
+        def write_to_fp(self, fp):
+            fp.write(b"Mock audio data")
+
+    gTTS = MockGTTS
+
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    logger.warning("Using mock HTML parser")
+    class MockBeautifulSoup:
+        def __init__(self, content, parser):
+            self.title = type('obj', (object,), {'string': 'Mock Title'})
+
+        def get_text(self, separator=' '):
+            return "This is mock content for development purposes."
+
+        def __call__(self, *args, **kwargs):
+            return []
+
+        def find(self, *args, **kwargs):
+            return self
+
+    BeautifulSoup = MockBeautifulSoup
+
+try:
+    from deep_translator import GoogleTranslator
+except ImportError:
+    logger.warning("Using mock translator")
+    class MockGoogleTranslator:
+        def __init__(self, source, target):
+            self.source = source
+            self.target = target
+
+        def translate(self, text):
+            return f"[Translated to {self.target}] {text}"
+
+    GoogleTranslator = MockGoogleTranslator
+
+# Supported languages
+SUPPORTED_LANGUAGES = {
+    'en': {'name': 'English', 'flag': '🇬🇧'},
+    'es': {'name': 'Spanish', 'flag': '🇪🇸'},
+    'fr': {'name': 'French', 'flag': '🇫🇷'},
+    'de': {'name': 'German', 'flag': '🇩🇪'},
+    'it': {'name': 'Italian', 'flag': '🇮🇹'},
+    'pt': {'name': 'Portuguese', 'flag': '🇵🇹'},
+    'ru': {'name': 'Russian', 'flag': '🇷🇺'},
+    'ja': {'name': 'Japanese', 'flag': '🇯🇵'},
+    'zh': {'name': 'Chinese', 'flag': '🇨🇳'},
+    'ar': {'name': 'Arabic', 'flag': '🇸🇦'},
+    'hi': {'name': 'Hindi', 'flag': '🇮🇳'},
+    'ko': {'name': 'Korean', 'flag': '🇰🇷'},
+    'tr': {'name': 'Turkish', 'flag': '🇹🇷'},
+    'nl': {'name': 'Dutch', 'flag': '🇳🇱'},
+    'sv': {'name': 'Swedish', 'flag': '🇸🇪'},
+    'fi': {'name': 'Finnish', 'flag': '🇫🇮'},
+    'da': {'name': 'Danish', 'flag': '🇩🇰'},
+    'pl': {'name': 'Polish', 'flag': '🇵🇱'},
+    'th': {'name': 'Thai', 'flag': '🇹🇭'},
+    'vi': {'name': 'Vietnamese', 'flag': '🇻🇳'},
+}
+
+# Cache systems
+summary_cache = {}
+translation_cache = {}
+metadata_cache = {}
+transcript_cache = {}
+
+# Global model loading
+global_model = None
+global_tokenizer = None
+model_lock = threading.Lock()
+
+@app.context_processor
+def inject_globals():
+    return {
+        'languages': SUPPORTED_LANGUAGES,
+        'SUPPORTED_LANGUAGES': SUPPORTED_LANGUAGES,
+        'ML_AVAILABLE': ML_AVAILABLE
+    }
+
+@app.errorhandler(Exception)
+def handle_exception(e):
+    logger.error(f"Unhandled exception: {str(e)}")
+    return render_template('error.html', error=str(e)), 500
+
+def get_or_initialize_model():
+    global global_model, global_tokenizer
+    with model_lock:
+        if global_model is None or global_tokenizer is None:
+            try:
+                logger.info("Loading Pegasus model...")
+                model_name = 'google/pegasus-xsum'
+                if ML_AVAILABLE:
+                    tokenizer = PegasusTokenizer.from_pretrained(model_name)
+                    model = PegasusForConditionalGeneration.from_pretrained(model_name)
+                else:
+                    tokenizer = MockPegasusTokenizer.from_pretrained(model_name)
+                    model = MockPegasusModel.from_pretrained(model_name)
+                logger.info("Model loaded successfully")
+                global_model = model
+                global_tokenizer = tokenizer
+            except Exception as e:
+                logger.error(f"Error loading model: {e}")
+                raise
+        return global_model, global_tokenizer
+
+def clean_translation_text(text):
+    """Remove duplicate translation markers and clean text"""
+    if not text:
+        return text
+        
+    # Remove translation markers and artifacts
+    text = re.sub(r'(\[Translated to \w+\]\s*)+', '', text)
+    text = re.sub(r'(\[Translation\]\s*)+', '', text)
+    text = re.sub(r'(\[translated\]\s*)+', '', text)
+    text = re.sub(r'(\[from \w+\]\s*)+', '', text)
+    
+    # Fix common translation artifacts
+    text = re.sub(r'(?i)doston\s*,', 'Friends,', text)  # Common Hindi greeting
+    text = re.sub(r'(?i)dosto\s*,', 'Friends,', text)  # Common Hindi greeting
+    text = re.sub(r'(?i)namaskar', 'Hello', text)  # Common Hindi greeting
+    
+    # Fix common punctuation issues
+    text = re.sub(r'\.\.\.(?!\s*\.)', '.', text)  # Replace ellipsis with period if not part of ellipsis
+    text = re.sub(r'\.{2,}', '.', text)  # Replace multiple periods with a single one
+    text = re.sub(r'\s+', ' ', text)  # Normalize whitespace
+    text = re.sub(r'\s*([,.!?;:])', r'\1', text)  # Fix spacing before punctuation
+    text = re.sub(r'([,.!?;:])\s*([,.!?;:])', r'\1 ', text)  # Fix multiple punctuation
+    
+    # Fix sentence capitalization
+    sentences = re.split(r'(?<=[.!?])\s+', text)
+    fixed_sentences = []
+    for sentence in sentences:
+        if sentence.strip():
+            # Capitalize first letter of each sentence
+            sentence = sentence[0].upper() + sentence[1:] if len(sentence) > 1 else sentence.upper()
+            fixed_sentences.append(sentence)
+    
+    text = ' '.join(fixed_sentences)
+    
+    # Make sure text ends with proper punctuation
+    if text and not text.endswith(('.', '!', '?')):
+        text += '.'
+        
+    return text.strip()
+
+def get_available_transcripts(video_id):
+    """Get available transcripts for a video with caching"""
+    cache_key = f"transcripts_{video_id}"
+    if cache_key in transcript_cache:
+        return transcript_cache[cache_key]
+
+    try:
+        transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
+        available_transcripts = [
+            {'code': t.language_code, 'name': t.language, 'generated': t.is_generated}
+            for t in transcript_list
+        ]
+        transcript_cache[cache_key] = available_transcripts
+        return available_transcripts
+    except Exception as e:
+        logger.error(f"Error getting available transcripts: {str(e)}")
+        return []
+
+def translate_text(text, target_lang):
+    """Improved translation with better error handling and chunking"""
+    if not text or target_lang == 'en':
+        return text
+
+    cache_key = f"trans_{target_lang}_{hash(text)}"
+    if cache_key in translation_cache:
+        return translation_cache[cache_key]
+
+    try:
+        # Special handling for Hindi and other languages that might need specific source detection
+        source_lang = 'auto'
+        try:
+            detected_lang = detect(text[:100])
+            if detected_lang and detected_lang in SUPPORTED_LANGUAGES:
+                source_lang = detected_lang
+                logger.info(f"Detected source language: {source_lang}")
+        except:
+            pass
+            
+        # Break into smaller chunks for better translation
+        max_chunk_size = 1000  # Smaller chunks for better accuracy
+        chunks = [text[i:i + max_chunk_size] for i in range(0, len(text), max_chunk_size)]
+        translated_chunks = []
+
+        # Try multiple translation approaches
+        for chunk in chunks:
+            success = False
+            
+            # First attempt with detected source language
+            try:
+                translated = GoogleTranslator(source=source_lang, target=target_lang).translate(chunk)
+                if translated and translated != chunk:
+                    translated_chunks.append(translated)
+                    success = True
+                    continue
+            except Exception as e:
+                logger.warning(f"First translation attempt failed: {e}")
+            
+            # Second attempt with auto detection
+            if not success:
+                try:
+                    translated = GoogleTranslator(source='auto', target=target_lang).translate(chunk)
+                    if translated and translated != chunk:
+                        translated_chunks.append(translated)
+                        success = True
+                        continue
+                except Exception as e:
+                    logger.warning(f"Second translation attempt failed: {e}")
+            
+            # Third attempt with English as source (common fallback)
+            if not success:
+                try:
+                    translated = GoogleTranslator(source='en', target=target_lang).translate(chunk)
+                    if translated and translated != chunk:
+                        translated_chunks.append(translated)
+                        success = True
+                        continue
+                except Exception as e:
+                    logger.warning(f"Third translation attempt failed: {e}")
+            
+            # If all attempts failed, use original chunk
+            if not success:
+                logger.warning(f"All translation attempts failed for chunk")
+                translated_chunks.append(chunk)
+
+        # Join the translated chunks
+        translated_text = " ".join(translated_chunks)
+        
+        # Verify we actually got a translation
+        if translated_text == text:
+            logger.warning(f"Translation to {target_lang} produced identical output, possible failure")
+        else:
+            logger.info(f"Successfully translated to {target_lang}")
+            
+        translation_cache[cache_key] = translated_text
+        return translated_text
+    except Exception as e:
+        logger.error(f"Translation error: {e}")
+        return text
+
+def generate_pointwise_summary(text, target_lang='en'):
+    """Generate clean bullet points without translation artifacts"""
+    # First clean the text to remove any translation artifacts
+    clean_text = clean_translation_text(text)
+    
+    # For very short text, just return it as a single bullet point
+    if len(clean_text.split()) < 15:
+        return "• " + clean_text
+        
+    # Split into sentences - be more careful with sentence boundaries
+    sentences = []
+    for s in re.split(r'(?<=[.!?])\s+', clean_text):
+        s = s.strip()
+        if s:
+            # Make sure sentence ends with proper punctuation
+            if not s.endswith(('.', '!', '?')):
+                s += '.'
+            sentences.append(s)
+    
+    # Handle empty results
+    if len(sentences) == 0:
+        return "• " + clean_text
+    elif len(sentences) == 1:
+        # If it's just one sentence, use it as is
+        return "• " + sentences[0]
+    elif len(sentences) == 2:
+        # If there are only two sentences, use both
+        return "• " + "\n• ".join(sentences)
+    elif len(sentences) >= 3:
+        # For 3+ sentences, use beginning, middle and end for better coverage
+        points = [sentences[0], sentences[len(sentences) // 2], sentences[-1]]
+    else:
+        # Fallback to first 3 sentences
+        points = sentences[:3]
+        
+    # Make sure we don't have duplicate points
+    unique_points = []
+    for p in points:
+        if p not in unique_points:
+            unique_points.append(p)
+            
+    # Join with bullet points
+    return "• " + "\n• ".join(p.strip() for p in unique_points if p)
+
+def generate_summary(text, min_length=150, max_length=200, target_lang='en', pointwise=True, source_type=None):
+    """Improved multilingual summary generation with source-specific handling"""
+    if not text:
+        return "No content available to summarize."
+
+    # Basic cleaning for all content types - just remove URLs and normalize whitespace
+    # This preserves the original content while making it more suitable for summarization
+    text = re.sub(r'https?://\S+', '', text)  # Remove URLs
+    text = re.sub(r'www\.\S+', '', text)  # Remove www links
+    text = re.sub(r'\s+', ' ', text)  # Normalize whitespace
+    text = text.strip()
+
+    # Detect language
+    try:
+        source_lang = detect(text[:500])
+        if source_lang not in SUPPORTED_LANGUAGES:
+            source_lang = 'en'
+            
+        # Special handling for Hindi content
+        if source_lang == 'hi' or re.search(r'(?i)doston|dosto|namaskar|kaise|kaun|kya|aaj|video|gaadi', text):
+            logger.info("Detected Hindi content, applying special handling")
+            # For Hindi content, we'll use a more aggressive approach to ensure good translation
+            if target_lang != 'hi':
+                # First translate to English for better summarization
+                try:
+                    english_text = translate_text(text, 'en')
+                    logger.info("Successfully translated Hindi content to English for processing")
+                except Exception as e:
+                    logger.warning(f"Failed to translate Hindi content: {e}")
+            
+    except Exception as e:
+        logger.warning(f"Language detection failed: {e}")
+        source_lang = 'en'
+
+    # Translate to English if needed
+    english_text = text
+    if source_lang != 'en':
+        try:
+            english_text = translate_text(text, 'en')
+            if not english_text or english_text == text:
+                logger.warning("Translation to English failed, using original text")
+        except Exception as e:
+            logger.warning(f"Translation to English failed: {e}")
+
+    # For very short content, just use it directly
+    if len(english_text.split()) < 50:
+        english_summary = english_text
+        logger.info("Content is very short, using it directly")
+    else:
+        # Generate summary for longer content
+        try:
+            model, tokenizer = get_or_initialize_model()
+            inputs = tokenizer([english_text], truncation=True, padding='longest', return_tensors="pt")
+            summary_ids = model.generate(
+                inputs.input_ids,
+                num_beams=4,
+                max_length=max_length,
+                min_length=min_length,
+                length_penalty=2.0,
+                early_stopping=True
+            )
+            english_summary = tokenizer.decode(summary_ids[0], skip_special_tokens=True)
+            
+            # If the summary is too short, try again with different parameters
+            if len(english_summary.split()) < 10:
+                logger.warning("Summary too short, trying again with different parameters")
+                summary_ids = model.generate(
+                    inputs.input_ids,
+                    num_beams=5,
+                    max_length=max(max_length, 250),  # Allow longer summaries
+                    min_length=min(min_length, 50),   # Allow shorter summaries
+                    length_penalty=1.0,               # Less penalty for length
+                    early_stopping=False              # Don't stop early
+                )
+                new_summary = tokenizer.decode(summary_ids[0], skip_special_tokens=True)
+                if len(new_summary) > len(english_summary):
+                    english_summary = new_summary
+        except Exception as e:
+            logger.error(f"Summary generation failed: {e}")
+            # Fallback to extractive summary
+            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', english_text) if s.strip()]
+            
+            # For short content, use more sentences
+            if len(sentences) <= 5:
+                english_summary = '. '.join(sentences) + '.'
+            else:
+                # For YouTube descriptions that failed ML summarization, use a more aggressive approach
+                if source_type == 'youtube' and len(sentences) > 0:
+                    # Filter out sentences that look like product listings or timestamps
+                    content_sentences = [s for s in sentences if len(s) > 15 and not re.search(r'^\d+:\d+|^[\w\s\-]+:', s)]
+                    if content_sentences:
+                        english_summary = '. '.join(content_sentences[:3]) + '.'
+                    else:
+                        english_summary = '. '.join(sentences[:3]) + '.'
+                else:
+                    english_summary = '. '.join(sentences[:3]) + '.'
+                    
+    # Make sure the summary doesn't end abruptly
+    if english_summary and not english_summary.endswith(('.', '!', '?')):
+        english_summary += '.'
+
+    # Translate summary to target language if needed
+    final_summary = english_summary
+    if target_lang != 'en':
+        try:
+            # Make sure we have a complete sentence for better translation
+            if not english_summary.endswith(('.', '!', '?')):
+                english_summary += '.'
+                
+            # Try translation with multiple attempts if needed
+            translated_summary = translate_text(english_summary, target_lang)
+            
+            # Verify translation worked
+            if translated_summary and translated_summary != english_summary:
+                final_summary = translated_summary
+                logger.info(f"Successfully translated summary to {target_lang}")
+            else:
+                # Try again with a different approach
+                logger.warning(f"First translation attempt to {target_lang} failed, trying again")
+                try:
+                    # Try with Google Translator directly
+                    translator = GoogleTranslator(source='en', target=target_lang)
+                    translated_summary = translator.translate(english_summary)
+                    if translated_summary and translated_summary != english_summary:
+                        final_summary = translated_summary
+                        logger.info(f"Second translation attempt succeeded")
+                    else:
+                        logger.warning(f"Translation to {target_lang} failed, using English summary")
+                except Exception as e:
+                    logger.error(f"Second translation attempt error: {e}")
+        except Exception as e:
+            logger.error(f"Translation error: {e}")
+
+    # Convert to bullet points if requested
+    if pointwise:
+        # First make sure we have a properly translated summary
+        if target_lang != 'en' and final_summary == english_summary:
+            # If translation failed, generate English bullet points and then translate each point
+            english_bullets = generate_pointwise_summary(english_summary, 'en')
+            try:
+                # Translate each bullet point separately for better results
+                bullet_points = english_bullets.split('\n• ')
+                translated_bullets = []
+                for point in bullet_points:
+                    if point.strip():
+                        try:
+                            translated_point = translate_text(point.strip(), target_lang)
+                            if translated_point and translated_point != point:
+                                translated_bullets.append(translated_point)
+                            else:
+                                translated_bullets.append(point)
+                        except:
+                            translated_bullets.append(point)
+                
+                if translated_bullets:
+                    final_summary = "• " + "\n• ".join(translated_bullets)
+                else:
+                    final_summary = english_bullets
+            except Exception as e:
+                logger.error(f"Bullet point translation error: {e}")
+                final_summary = generate_pointwise_summary(final_summary, target_lang)
+        else:
+            final_summary = generate_pointwise_summary(final_summary, target_lang)
+
+    # Final cleanup
+    final_summary = clean_translation_text(final_summary)
+    
+    # Make sure we don't have truncated bullet points
+    if pointwise and '...' in final_summary:
+        # Replace truncated points with complete ones
+        final_summary = final_summary.replace('...', '.')
+        
+    return final_summary
+
+def is_mostly_links(text):
+    """Check if text is mostly links (common in YouTube descriptions)"""
+    if not text:
+        return False
+        
+    # Count URLs in text
+    url_pattern = r'https?://\S+'
+    urls = re.findall(url_pattern, text)
+    
+    # If more than 30% of the text is URLs, consider it mostly links
+    url_chars = sum(len(url) for url in urls)
+    total_chars = len(text)
+    
+    return url_chars > 0 and (url_chars / total_chars) > 0.3
+
+
+def extract_youtube_id(url):
+    """Extract YouTube video ID from various URL formats"""
+    patterns = [
+        r'(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})',
+        r'^([a-zA-Z0-9_-]{11})$',
+        r'(?:embed\/|v=|\/v\/|\.be\/)([^"&?\/\s]{11})'
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, url)
+        if match:
+            return match.group(1)
+    return None
+
+def get_youtube_metadata(video_id):
+    """Get YouTube video title and description with enhanced content extraction"""
+    try:
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9'
+        }
+        response = requests.get(
+            f"https://www.youtube.com/watch?v={video_id}",
+            headers=headers,
+            timeout=15
+        )
+        if response.status_code == 200:
+            soup = BeautifulSoup(response.text, 'html.parser')
+            
+            # Get title
+            title = f"YouTube Video ({video_id})"
+            title_tag = soup.find('title')
+            if title_tag:
+                title = title_tag.text.replace('- YouTube', '').strip()
+                
+            # Get description - try multiple methods
+            description = ""
+            
+            # Method 1: Meta description
+            meta_desc = soup.find('meta', attrs={'name': 'description'})
+            if meta_desc and meta_desc.get('content'):
+                description = meta_desc.get('content')
+            
+            # Method 2: Look for description in JSON-LD data
+            json_ld = None
+            for script in soup.find_all('script', type='application/ld+json'):
+                try:
+                    data = json.loads(script.string)
+                    if isinstance(data, dict) and 'description' in data:
+                        json_ld = data['description']
+                        if len(json_ld) > len(description):
+                            description = json_ld
+                except:
+                    pass
+            
+            # Method 3: Look for description in page content
+            # This is more aggressive and might get more text
+            page_text = ""
+            content_divs = []
+            
+            # Remove scripts, styles, and navigation elements
+            for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
+                tag.decompose()
+            
+            # Try to find content in specific elements that might contain video descriptions
+            for selector in ['#description', '.description', '[itemprop="description"]', '#info-contents', '#meta']:
+                elements = soup.select(selector)
+                if elements:
+                    for el in elements:
+                        content_divs.append(el.get_text(separator=' '))
+            
+            # If we found content divs, join them
+            if content_divs:
+                page_text = ' '.join(content_divs)
+                page_text = re.sub(r'\s+', ' ', page_text).strip()
+                
+                # If page_text is substantially longer than description, use it
+                if len(page_text) > len(description) * 1.5:
+                    description = page_text
+            
+            # If we still don't have much content, get all text from the page
+            if len(description) < 100:
+                page_text = soup.get_text(separator=' ')
+                page_text = re.sub(r'\s+', ' ', page_text).strip()
+                
+                # Extract a reasonable chunk of text that might be the description
+                # Look for sections with keywords that might indicate content
+                content_indicators = ['about', 'description', 'summary', 'overview', 'content']
+                for indicator in content_indicators:
+                    pattern = re.compile(r'(.{0,50}' + indicator + r'.{0,200})', re.IGNORECASE)
+                    matches = pattern.findall(page_text)
+                    if matches:
+                        extracted_text = ' '.join(matches)
+                        if len(extracted_text) > len(description):
+                            description = extracted_text
+            
+            # Try to extract video category/topic
+            category = ""
+            category_elements = soup.select('[itemprop="genre"], .content-attributes')
+            if category_elements:
+                category = category_elements[0].get_text().strip()
+            
+            return {
+                'title': title,
+                'description': description,
+                'page_text': page_text,
+                'category': category,
+                'url': f"https://www.youtube.com/watch?v={video_id}"
+            }
+    except Exception as e:
+        logger.error(f"Error getting YouTube metadata: {e}")
+    
+    return {
+        'title': f"YouTube Video ({video_id})",
+        'description': "",
+        'page_text': "",
+        'category': "",
+        'url': f"https://www.youtube.com/watch?v={video_id}"
+    }
+    
+def get_youtube_title(video_id):
+    """Get YouTube video title (for backward compatibility)"""
+    return get_youtube_metadata(video_id)['title']
+
+def get_captions_via_api(video_id, api_key=None, target_lang='en'):
+    """Fallback method using YouTube Data API to get captions"""
+    if not api_key:
+        api_key = os.environ.get('YOUTUBE_API_KEY')
+        if not api_key:
+            logger.warning("No YouTube API key available for caption retrieval")
+            return None
+    
+    try:
+        # First get caption track ID
+        captions_response = requests.get(
+            f'https://www.googleapis.com/youtube/v3/captions?part=snippet&videoId={video_id}&key={api_key}',
+            timeout=10
+        )
+        captions_response.raise_for_status()
+        captions_data = captions_response.json()
+
+        if not captions_data.get('items'):
+            return None
+
+        # First try to get captions in the target language
+        caption_id = None
+        for item in captions_data['items']:
+            if item['snippet']['language'] == target_lang:
+                caption_id = item['id']
+                break
+                
+        # Fallback to English if target language not found
+        if not caption_id and target_lang != 'en':
+            for item in captions_data['items']:
+                if item['snippet']['language'] == 'en':
+                    caption_id = item['id']
+                    break
+                    
+        # If still no caption, use the first available one
+        if not caption_id and captions_data.get('items'):
+            caption_id = captions_data['items'][0]['id']
+
+        if not caption_id:
+            return None
+
+        # Download the caption content
+        caption_response = requests.get(
+            f'https://www.googleapis.com/youtube/v3/captions/{caption_id}?key={api_key}',
+            headers={'Accept': 'text/plain'},
+            timeout=10
+        )
+        caption_response.raise_for_status()
+        
+        # Return the caption text
+        return caption_response.text
+    except Exception as e:
+        logger.error(f"Error getting captions via API: {e}")
+        return None
+
+def extract_youtube_id(url):
+    """Extract YouTube video ID from various URL formats"""
+    if not url:
+        return None
+        
+    patterns = [
+        r"(?:https?://)?(?:www\.)?youtube\.com/watch\?v=([a-zA-Z0-9_-]{11})",
+        r"(?:https?://)?(?:www\.)?youtu\.be/([a-zA-Z0-9_-]{11})",
+        r"(?:https?://)?(?:www\.)?youtube\.com/shorts/([a-zA-Z0-9_-]{11})"
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, url)
+        if match:
+            return match.group(1)
+            
+    return None
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+
+    if request.method == 'POST':
+        username = request.form.get('username')
+        password = request.form.get('password')
+        preferred_lang = request.form.get('language', 'en')
+
+        if not username or len(username) < 3:
+            flash('Username must be at least 3 characters long')
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+
+        if not password or len(password) < 6:
+            flash('Password must be at least 6 characters long')
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+
+        existing_user = User.query.filter_by(username=username).first()
+        if existing_user:
+            flash('Username already exists')
+            return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+
+        try:
+            user = User(username=username, preferred_lang=preferred_lang)
+            user.set_password(password)
+            db.session.add(user)
+            db.session.commit()
+            flash('Account created successfully! Please log in.')
+            return redirect(url_for('login'))
+        except Exception as e:
+            logger.error(f"Error creating user: {e}")
+            flash('Error creating account. Please try again later.')
+
+    return render_template('register.html', languages=SUPPORTED_LANGUAGES)
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+
+    if request.method == 'POST':
+        username = request.form.get('username')
+        password = request.form.get('password')
+
+        if not username or not password:
+            flash('Username and password are required')
+            return render_template('login.html')
+
+        user = User.query.filter_by(username=username).first()
+        if user and user.check_password(password):
+            login_user(user)
+            next_page = request.args.get('next')
+            return redirect(next_page or url_for('dashboard'))
+        else:
+            flash('Invalid username or password')
+
+    return render_template('login.html')
+
+@app.route('/logout')
+@login_required
+def logout():
+    logout_user()
+    return redirect(url_for('index'))
+
+@app.route('/dashboard')
+@login_required
+def dashboard():
+    return render_template('dashboard.html')
+
+@app.route('/history')
+@login_required
+def history():
+    summaries = current_user.summaries.order_by(SummaryHistory.created_at.desc()).all()
+    return render_template('history.html', summaries=summaries)
+
+@app.route('/profile', methods=['GET', 'POST'])
+@login_required
+def profile():
+    if request.method == 'POST':
+        preferred_lang = request.form.get('language')
+        current_password = request.form.get('current_password')
+        new_password = request.form.get('new_password')
+
+        if preferred_lang and preferred_lang in SUPPORTED_LANGUAGES:
+            current_user.preferred_lang = preferred_lang
+
+        if current_password and new_password:
+            if current_user.check_password(current_password):
+                current_user.set_password(new_password)
+                flash('Password updated successfully')
+            else:
+                flash('Current password is incorrect')
+
+        db.session.commit()
+        flash('Profile updated successfully')
+        return redirect(url_for('profile'))
+
+    return render_template('profile.html')
+
+@app.route('/api/summarize/text', methods=['POST'])
+@login_required
+def summarize_text():
+    if not ML_AVAILABLE:
+        return jsonify({
+            'error': 'Summarization features not available',
+            'details': 'Required machine learning libraries are not installed',
+            'suggestions': ['Install PyTorch or TensorFlow']
+        }), 503
+
+    data = request.json
+    text = data.get('text', '')
+    target_lang = data.get('language', current_user.preferred_lang)
+    pointwise = data.get('pointwise', True)
+
+    if not text:
+        return jsonify({'error': 'No text provided'}), 400
+
+    try:
+        summary = generate_summary(
+            text, 
+            min_length=150,
+            max_length=200,
+            target_lang=target_lang, 
+            pointwise=pointwise,
+            source_type=None
+        )
+        history_entry = SummaryHistory(
+            user_id=current_user.id,
+            source_type='text',
+            title='Text Excerpt',
+            summary=summary,
+            language=target_lang
+        )
+        db.session.add(history_entry)
+        db.session.commit()
+        return jsonify({'summary': summary})
+    except Exception as e:
+        logger.error(f"Error summarizing text: {e}")
+        return jsonify({'error': f'Error generating summary: {str(e)}'}), 500
+
+
+@app.route('/api/summarize/youtube', methods=['POST'])
+@login_required
+def summarize_youtube_video():
+    data = request.json
+    url = data.get('url', '')
+    target_lang = data.get('language', current_user.preferred_lang)
+    pointwise = data.get('pointwise', True)
+
+    if not url:
+        return jsonify({'error': 'No YouTube URL provided'}), 400
+
+    video_id = extract_youtube_id(url)
+    if not video_id:
+        return jsonify({'error': 'Invalid YouTube URL'}), 400
+
+    try:
+        # Get video title
+        title = get_youtube_title(video_id)
+        
+        # Get transcript with improved multilingual support
+        transcript_text = ""
+        
+        # First try: Get transcript in target language
+        try:
+            logger.info(f"Trying to get transcript in target language: {target_lang}")
+            transcript = YouTubeTranscriptApi.get_transcript(video_id, languages=[target_lang])
+            transcript_text = " ".join([entry['text'] for entry in transcript])
+            logger.info(f"Successfully retrieved transcript in {target_lang}")
+        except Exception as e:
+            logger.warning(f"Could not get transcript in {target_lang}: {e}")
+            
+            # Second try: Get transcript in English
+            try:
+                logger.info("Trying to get transcript in English")
+                transcript = YouTubeTranscriptApi.get_transcript(video_id, languages=['en'])
+                transcript_text = " ".join([entry['text'] for entry in transcript])
+                logger.info("Successfully retrieved transcript in English")
+            except Exception as e:
+                logger.warning(f"Could not get transcript in English: {e}")
+                
+                # Third try: Get available transcripts and use the first one
+                try:
+                    logger.info("Trying to get any available transcript")
+                    transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
+                    
+                    # Get the first available transcript
+                    for transcript_obj in transcript_list:
+                        try:
+                            transcript_data = transcript_obj.fetch()
+                            transcript_text = " ".join([entry['text'] for entry in transcript_data])
+                            logger.info(f"Successfully retrieved transcript in {transcript_obj.language_code}")
+                            break
+                        except Exception as e:
+                            logger.warning(f"Failed to fetch transcript in {transcript_obj.language_code}: {e}")
+                            continue
+                            
+                    # If we still don't have a transcript, try to get a translated one
+                    if not transcript_text:
+                        logger.info("Trying to get a translated transcript")
+                        for transcript_obj in transcript_list:
+                            if transcript_obj.is_translatable:
+                                try:
+                                    # Try to translate to target language
+                                    translated = transcript_obj.translate(target_lang)
+                                    transcript_data = translated.fetch()
+                                    transcript_text = " ".join([entry['text'] for entry in transcript_data])
+                                    logger.info(f"Successfully retrieved translated transcript to {target_lang}")
+                                    break
+                                except Exception as e:
+                                    logger.warning(f"Failed to translate transcript to {target_lang}: {e}")
+                                    
+                                    # Try English as fallback
+                                    try:
+                                        translated = transcript_obj.translate('en')
+                                        transcript_data = translated.fetch()
+                                        transcript_text = " ".join([entry['text'] for entry in transcript_data])
+                                        logger.info("Successfully retrieved translated transcript to English")
+                                        break
+                                    except Exception as e:
+                                        logger.warning(f"Failed to translate transcript to English: {e}")
+                                        continue
+                except Exception as e:
+                    logger.error(f"Failed to list available transcripts: {e}")
+        
+        # If we still don't have a transcript, try using the YouTube Data API as a last resort
+        if not transcript_text:
+            logger.info("Trying to get transcript via YouTube Data API")
+            api_text = get_captions_via_api(video_id, target_lang=target_lang)
+            if api_text:
+                transcript_text = api_text
+                logger.info("Successfully retrieved transcript via YouTube Data API")
+                
+        # If we still don't have a transcript, try to extract from video metadata
+        if not transcript_text:
+            try:
+                logger.info("Trying to extract content from video metadata")
+                metadata = get_youtube_metadata(video_id)
+                
+                # Update title if we got a better one
+                if metadata.get('title') and metadata['title'] != f"YouTube Video ({video_id})":
+                    title = metadata['title']
+                
+                # Get video category if available
+                video_category = metadata.get('category', '')
+                
+                # Use the description directly without cleaning for better summarization
+                if metadata.get('description'):
+                    description = metadata.get('description')
+                    # Use the original description directly
+                    transcript_text = description
+                    logger.info("Using original video description as fallback")
+                
+                # If description is too short or contains mostly links, try page text
+                if not transcript_text or len(transcript_text) < 100 or is_mostly_links(transcript_text):
+                    if metadata.get('page_text') and len(metadata.get('page_text')) > 100:
+                        transcript_text = metadata.get('page_text')
+                        logger.info("Using video page text as fallback")
+                
+                # Use whatever content we have, even if it's minimal
+                # We want to avoid generic descriptions and use the actual video content
+                if not transcript_text and metadata.get('description'):
+                    description = metadata.get('description')
+                    
+                    # For very short descriptions, enhance them with context
+                    if len(description.split()) < 30:
+                        # Add context based on the title
+                        if title:
+                            transcript_text = f"{description} This is a video titled '{title}'."
+                            # Check if it's likely a motovlog from the title
+                            is_motovlog = re.search(r'(?i)motovlog|motorcycle|riding|bike|helmet|gopro', title)
+                            is_review = re.search(r'(?i)review|unboxing|tech|gadget', title)
+                            
+                            if is_motovlog:
+                                transcript_text += " This appears to be a motorcycle or riding video."
+                            elif is_review:
+                                transcript_text += " This appears to be a product review or technology video."
+                                
+                            logger.info("Using enhanced short description as fallback")
+                        else:
+                            transcript_text = description
+                            logger.info("Using original short description as fallback")
+                    else:
+                        # Use the original description even if it's mostly links
+                        transcript_text = description
+                        logger.info("Using original unfiltered description as fallback")
+                
+                # If we still have nothing, try to use the title at minimum
+                if not transcript_text and title:
+                    transcript_text = title
+                    logger.info("Using only the video title as fallback")
+            except Exception as e:
+                logger.error(f"Error extracting from video metadata: {e}")
+                
+        # If we still don't have any text, return an error
+        if not transcript_text:
+            # Check if it's likely a motovlog from the title
+            is_motovlog = re.search(r'(?i)motovlog|motorcycle|riding|bike|helmet|gopro', title)
+            
+            error_message = 'Could not retrieve video content for summarization.'
+            details = 'This video may not have captions available or accessible content.'
+            suggestions = [
+                'Try a different video that has captions enabled',
+                'For YouTube Premium content, try a public video instead',
+                'For private or restricted videos, make sure captions are enabled',
+                'Try a video from a channel that typically provides captions'
+            ]
+            
+            if is_motovlog:
+                error_message = 'Could not generate a meaningful summary for this motovlog video.'
+                details = 'The video description contains mostly product listings rather than descriptive content about the ride.'
+                suggestions = [
+                    'Try a different motovlog video with more descriptive content',
+                    'Look for videos where the creator includes a description of the ride',
+                    'Try videos from channels that provide detailed descriptions or transcripts'
+                ]
+            
+            # Last resort: Use the title as minimal content
+            if title and title != f"YouTube Video ({video_id})":
+                transcript_text = title
+                logger.info("Using title as absolute last resort")
+            else:
+                return jsonify({
+                    'error': error_message,
+                    'details': details,
+                    'suggestions': suggestions
+                }), 404
+        
+        # STEP 1: Detect original language of transcript
+        try:
+            detected_lang = detect(transcript_text[:500])
+            logger.info(f"Detected transcript language: {detected_lang}")
+            # Make sure detected language is in our supported languages
+            if detected_lang not in SUPPORTED_LANGUAGES:
+                logger.warning(f"Detected language {detected_lang} not in supported languages")
+                detected_lang = "unknown"
+        except Exception as e:
+            logger.warning(f"Language detection failed: {e}")
+            detected_lang = "unknown"
+            
+        # STEP 2: Always translate to English first for better summarization
+        english_transcript = transcript_text
+        if detected_lang != 'en':
+            try:
+                logger.info(f"Translating transcript from {detected_lang} to English")
+                english_transcript = translate_text(transcript_text, 'en')
+                logger.info("Successfully translated transcript to English")
+            except Exception as e:
+                logger.warning(f"Translation to English failed: {e}")
+                # Try again with a different approach
+                try:
+                    # Use 'auto' if detected_lang is unknown
+                    source_lang = 'auto' if detected_lang == 'unknown' else detected_lang
+                    # Use 'auto' if detected_lang is unknown
+                    source_lang = 'auto' if detected_lang == 'unknown' else detected_lang
+                    translator = GoogleTranslator(source=source_lang, target='en')
+                    english_transcript = translator.translate(transcript_text)
+                    logger.info("Successfully translated transcript to English (second attempt)")
+                except Exception as e:  # Specify the source type for better summarization
+                    logger.warning(f"Second translation attempt failed: {e}")
+                    # Continue with original text if all translation attempts fail
+        
+        # STEP 3: Generate summary from English transcript
+        english_summary = generate_summary(
+            english_transcript, 
+            min_length=150,
+            max_length=200,
+            target_lang='en',  # Always generate in English first
+            pointwise=False,   # Don't convert to bullet points yet
+            source_type='youtube'  # Specify the source type for better summarization
+        )
+        logger.info("Successfully generated English summary")
+        
+        # STEP 4: Translate summary to target language if needed
+        final_summary = english_summary
+        if target_lang != 'en':
+            try:
+                logger.info(f"Translating summary from English to {target_lang}")
+                # Make sure the English summary is clean and complete
+                if not english_summary.endswith(('.', '!', '?')):
+                    english_summary += '.'
+                
+                # First attempt - use translate_text function
+                translated_summary = translate_text(english_summary, target_lang)
+                
+                # Verify we got a proper translation
+                if translated_summary and translated_summary != english_summary:
+                    final_summary = translated_summary
+                    logger.info(f"Successfully translated summary to {target_lang}")
+                else:
+                    # Second attempt - use GoogleTranslator directly
+                    logger.warning(f"First translation attempt to {target_lang} produced no results, trying direct approach")
+                    translator = GoogleTranslator(source='en', target=target_lang)
+                    translated_summary = translator.translate(english_summary)
+                    
+                    if translated_summary and translated_summary != english_summary:
+                        final_summary = translated_summary
+                        logger.info(f"Successfully translated summary to {target_lang} (second attempt)")
+        else:
+                        # Third attempt - try with smaller chunks
+                        logger.warning(f"Second translation attempt failed, trying with smaller chunks")
+                        sentences = re.split(r'(?<=[.!?])\s+', english_summary)
+                        translated_sentences = []
+                        
+                        for sentence in sentences:
+                            if sentence.strip():
+                                try:
+                                    trans = GoogleTranslator(source='en', target=target_lang).translate(sentence)
+                                    if trans and trans != sentence:
+                                        translated_sentences.append(trans)
+                                    else:
+                                        translated_sentences.append(sentence)
+                                except:
+                                    translated_sentences.append(sentence)
+                        
+                        if translated_sentences:
+                            final_summary = ' '.join(translated_sentences)
+                                        logger.info(f"Successfully translated summary to {target_lang} (sentence by sentence)")
+                        else:
+                            logger.error(f"All translation attempts failed, using English summary")
+            except Exception as e:
+                logger.error(f"Error translating summary to {target_lang}: {e}")
+                # Fall back to English summary if all translation attempts fail
+                final_summary = english_summary
+        
+        # STEP 5: Convert to bullet points if requested
+        if pointwise:
+            try:
+                logger.info(f"Converting summary to bullet points in {target_lang}")
+                final_summary = generate_pointwise_summary(final_summary, target_lang)
+                logger.info("Successfully converted to bullet points")
+            except Exception as e:
+                logger.error(f"Error converting to bullet points: {e}")
+                # Fall back to non-bullet point summary
+        
+        # Use the final translated and formatted summary
+        summary = final_summary
+        
+        # Save to history
+        history_entry = SummaryHistory(
+            user_id=current_user.id,
+            source_type='youtube',
+            source_url=url,
+            title=title,
+            summary=summary,
+            language=target_lang
+        )
+        db.session.add(history_entry)
+        db.session.commit()
+        
+        return jsonify({
+            'summary': summary,
+            'title': title,
+            'original_language': detected_lang,
+            'target_language': target_lang,
+            'transcript': transcript_text[:300] + '...' if len(transcript_text) > 300 else transcript_text
+        })
+    except Exception as e:
+        logger.error(f"Error summarizing YouTube video: {e}")
+        return jsonify({'error': f'Error generating summary: {str(e)}'}), 500
+
+
+@app.route('/api/summarize/website', methods=['POST'])
+@login_required
+def summarize_website():
+    data = request.json
+    url = data.get('url', '')
+    target_lang = data.get('language', current_user.preferred_lang)
+    pointwise = data.get('pointwise', True)
+
+    if not url:
+        return jsonify({'error': 'No URL provided'}), 400
+
+    try:
+        content = get_website_content(url)
+        if not content or not content.get('text'):
+            return jsonify({'error': 'No content could be extracted'}), 404
+
+        summary = generate_summary(
+            content['text'], 
+            min_length=150,
+            max_length=200,
+            target_lang=target_lang, 
+            pointwise=pointwise,
+            source_type=None
+        )
+
+        history_entry = SummaryHistory(
+            user_id=current_user.id,
+            source_type='article',
+            source_url=url,
+            title=content['title'],
+            summary=summary,
+            language=target_lang
+        )
+        db.session.add(history_entry)
+        db.session.commit()
+
+        return jsonify({
+            'summary': summary,
+            'title': content['title'],
+            'text_excerpt': content['text'][:300] + '...' if len(content['text']) > 300 else content['text']
+        })
+    except Exception as e:
+        logger.error(f"Error summarizing website: {e}")
+        return jsonify({'error': f'Error generating summary: {str(e)}'}), 500
+
+@app.route('/api/summarize/pdf', methods=['POST'])
+@login_required
+def summarize_pdf():
+    try:
+        target_lang = request.form.get('language', current_user.preferred_lang)
+        pointwise = request.form.get('pointwise', 'true') == 'true'
+
+        if 'file' not in request.files:
+            return jsonify({'error': 'No file provided'}), 400
+
+        file = request.files['file']
+        if file.filename == '':
+            return jsonify({'error': 'No file selected'}), 400
+
+        if not file.filename.lower().endswith('.pdf'):
+            return jsonify({'error': 'Only PDF files are supported'}), 400
+
+        try:
+            text = extract_text_from_pdf(file)
+        except Exception as e:
+            logger.error(f"PDF extraction error: {e}")
+            return jsonify({'error': 'Could not extract text from PDF'}), 400
+
+        if not text or not text.strip():
+            return jsonify({'error': 'No readable text found in the PDF'}), 400
+
+        try:
+            summary = generate_summary(
+                text, 
+                min_length=150,
+                max_length=200,
+                target_lang=target_lang, 
+                pointwise=pointwise,
+                source_type=None
+            )
+        except Exception as e:
+            logger.error(f"Summary generation error: {e}")
+            return jsonify({'error': 'Failed to generate summary'}), 500
+
+        history_entry = SummaryHistory(
+            user_id=current_user.id,
+            source_type='pdf',
+            title=file.filename,
+            summary=summary,
+            language=target_lang
+        )
+        db.session.add(history_entry)
+        db.session.commit()
+
+        return jsonify({
+            'summary': summary,
+            'title': file.filename,
+            'text_excerpt': text[:300] + '...' if len(text) > 300 else text
+        })
+    except Exception as e:
+        logger.error(f"PDF summarization error: {e}")
+        return jsonify({'error': 'An unexpected error occurred'}), 500
+
+@app.route('/api/texttospeech', methods=['POST'])
+@login_required
+def text_to_speech():
+    data = request.json
+    text = data.get('text', '')
+    lang = data.get('language', 'en')
+
+    if not text:
+        return jsonify({'error': 'No text provided'}), 400
+
+    try:
+        tts = gTTS(text=text, lang=lang)
+        mp3_fp = BytesIO()
+        tts.write_to_fp(mp3_fp)
+        mp3_fp.seek(0)
+        return send_file(mp3_fp, mimetype='audio/mp3')
+    except Exception as e:
+        logger.error(f"Error generating speech: {e}")
+        return jsonify({'error': f'Error generating speech: {str(e)}'}), 500
+
+@app.route('/api/summary/<int:summary_id>', methods=['GET'])
+@login_required
+def get_summary(summary_id):
+    summary = SummaryHistory.query.get_or_404(summary_id)
+    if summary.user_id != current_user.id:
+        return jsonify({'error': 'Not authorized'}), 403
+    return jsonify(summary.to_dict())
+
+@app.route('/api/summary/<int:summary_id>', methods=['DELETE'])
+@login_required
+def delete_summary(summary_id):
+    summary = SummaryHistory.query.get_or_404(summary_id)
+    if summary.user_id != current_user.id:
+        return jsonify({'error': 'Not authorized'}), 403
+    db.session.delete(summary)
+    db.session.commit()
+    return jsonify({'success': True})
+
+@app.route('/api/translate', methods=['POST'])
+@login_required
+def translate_api():
+    data = request.json
+    text = data.get('text', '')
+    target_lang = data.get('language', 'en')
+
+    if not text:
+        return jsonify({'error': 'No text provided'}), 400
+
+    try:
+        translated = translate_text(text, target_lang)
+        return jsonify({'translated': translated})
+    except Exception as e:
+        logger.error(f"Error translating: {e}")
+        return jsonify({'error': f'Error translating: {str(e)}'}), 500
+
+@app.route('/healthcheck')
+def healthcheck():
+    try:
+        # Check if we can connect to the database and execute a simple query
+        db_status = 'ok' if db.session.execute('SELECT 1').scalar() == 1 else 'error'
+    except Exception as e:
+        logger.error(f"Database healthcheck failed: {e}")
+        db_status = f'error: {str(e)}'
+
+    return jsonify({
+        'status': 'ok',
+        'database': db_status,
+        'timestamp': datetime.datetime.now().isoformat(),
+        'ml_available': ML_AVAILABLE
+    })
+
+def get_website_content(url):
+    try:
+        cache_key = f"web_{hash(url)}"
+        if cache_key in metadata_cache:
+            return metadata_cache[cache_key]
+
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+        }
+        response = requests.get(url, headers=headers, timeout=10)
+        response.raise_for_status()
+
+        soup = BeautifulSoup(response.content, 'html.parser')
+        title = soup.title.string if soup.title else url
+
+        for script in soup(["script", "style", "nav", "footer", "header", "aside"]):
+            script.extract()
+
+        text = soup.get_text(separator=' ')
+        lines = (line.strip() for line in text.splitlines())
+        chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
+        text = ' '.join(chunk for chunk in chunks if chunk)
+        text = re.sub(r'\s+', ' ', text).strip()
+
+        result = {'title': title, 'text': text, 'url': url}
+        metadata_cache[cache_key] = result
+        return result
+    except Exception as e:
+        logger.error(f"Error extracting website content: {e}")
+        return {'title': url, 'text': f"Error extracting content: {str(e)}", 'url': url}
+
+def extract_text_from_pdf(pdf_file):
+    try:
+        # Save the original position to reset after checking file size
+        original_position = pdf_file.tell()
+        
+        # Check if the file is empty
+        pdf_file.seek(0, 2)  # Seek to the end
+        file_size = pdf_file.tell()
+        if file_size == 0:
+            raise ValueError("PDF file is empty (zero bytes)")
+        
+        # Reset to the beginning of the file
+        pdf_file.seek(0)
+        
+        pdf_stream = BytesIO(pdf_file.read())
+        
+        try:
+            pdf_reader = PdfReader(pdf_stream)
+        except Exception as e:
+            raise ValueError(f"Invalid PDF file: {str(e)}")
+            
+        if len(pdf_reader.pages) == 0:
+            raise ValueError("PDF file has no pages")
+
+        text = ""
+        for page in pdf_reader.pages:
+            try:
+                page_text = page.extract_text()
+                if page_text:
+                    text += page_text + "\n"
+            except Exception as e:
+                logger.warning(f"Error extracting text from page: {e}")
+                continue
+
+        if not text.strip():
+            raise ValueError("No text could be extracted from PDF. The file may be scanned images or protected.")
+        return text
+    except Exception as e:
+        logger.error(f"Error extracting PDF text: {e}")
+        raise
+    finally:
+        # Reset file position to where it was
+        try:
+            pdf_file.seek(original_position)
+        except:
+            pass
+
+if __name__ == '__main__':
+    with app.app_context():
+        try:
+            db.create_all()
+            logger.info("Database tables created successfully")
+        except Exception as e:
+            logger.error(f"Error creating database tables: {e}")
+            raise
+    app.run(host='0.0.0.0', port=5000, debug=True)
