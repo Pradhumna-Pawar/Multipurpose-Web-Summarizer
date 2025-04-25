@@ -1,0 +1,148 @@
+{% extends "layout.html" %}
+
+{% block title %}Summarizer - AI-Powered Text Summarization{% endblock %}
+
+{% block body_class %}index-page{% endblock %}
+
+{% block content %}
+<section class="hero-section">
+    <div class="row">
+        <div class="col-lg-10 mx-auto">
+            <h1 class="hero-title">Advanced AI Text Summarization</h1>
+            <p class="hero-subtitle">Summarize any YouTube video, web article, or PDF document in seconds with state-of-the-art AI</p>
+            <div class="d-flex justify-content-center gap-3 mt-4">
+                {% if current_user.is_authenticated %}
+                    <a href="{{ url_for('dashboard') }}" class="btn btn-primary btn-lg">
+                        <i class="fas fa-tachometer-alt me-2"></i> Go to Dashboard
+                    </a>
+                {% else %}
+                    <a href="{{ url_for('login') }}" class="btn btn-primary btn-lg">
+                        <i class="fas fa-sign-in-alt me-2"></i> Login
+                    </a>
+                    <a href="{{ url_for('register') }}" class="btn btn-outline-secondary btn-lg">
+                        <i class="fas fa-user-plus me-2"></i> Register
+                    </a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="features-section">
+    <div class="container">
+        <h2 class="text-center mb-5">Key Features</h2>
+        <div class="row">
+            <div class="col-md-4">
+                <div class="card feature-card">
+                    <div class="card-body">
+                        <div class="feature-icon">
+                            <i class="fab fa-youtube"></i>
+                        </div>
+                        <h3 class="feature-title">YouTube Summarization</h3>
+                        <p>Extract and summarize transcripts from any YouTube video in multiple languages.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card feature-card">
+                    <div class="card-body">
+                        <div class="feature-icon">
+                            <i class="fas fa-globe"></i>
+                        </div>
+                        <h3 class="feature-title">Web Article Summarization</h3>
+                        <p>Quickly summarize news articles, blog posts, and other web content with a single click.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card feature-card">
+                    <div class="card-body">
+                        <div class="feature-icon">
+                            <i class="fas fa-file-pdf"></i>
+                        </div>
+                        <h3 class="feature-title">PDF Document Summarization</h3>
+                        <p>Upload and summarize PDF documents, research papers, and reports effortlessly.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="row mt-5">
+            <div class="col-md-4">
+                <div class="card feature-card">
+                    <div class="card-body">
+                        <div class="feature-icon">
+                            <i class="fas fa-language"></i>
+                        </div>
+                        <h3 class="feature-title">Multilingual Support</h3>
+                        <p>Summarize content in 18+ languages and translate summaries to your preferred language.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card feature-card">
+                    <div class="card-body">
+                        <div class="feature-icon">
+                            <i class="fas fa-list"></i>
+                        </div>
+                        <h3 class="feature-title">Pointwise Summaries</h3>
+                        <p>Get bullet-point summaries for quick, scannable information when you need it most.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card feature-card">
+                    <div class="card-body">
+                        <div class="feature-icon">
+                            <i class="fas fa-microphone"></i>
+                        </div>
+                        <h3 class="feature-title">Voice Commands</h3>
+                        <p>Control the application using voice commands for a hands-free experience.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="text-center mt-5">
+            {% if current_user.is_authenticated %}
+                <a href="{{ url_for('dashboard') }}" class="btn btn-primary btn-lg">
+                    <i class="fas fa-rocket me-2"></i> Start Summarizing
+                </a>
+            {% else %}
+                <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg">
+                    <i class="fas fa-rocket me-2"></i> Try it Now
+                </a>
+            {% endif %}
+        </div>
+    </div>
+</section>
+
+<section class="py-5">
+    <div class="container">
+        <div class="glass-container">
+            <div class="row align-items-center">
+                <div class="col-lg-6">
+                    <h2>How It Works</h2>
+                    <p class="mb-4">Our advanced AI uses state-of-the-art natural language processing to analyze and extract the most important information from any source.</p>
+                    <ol class="mb-4">
+                        <li class="mb-2">Paste a YouTube URL, article link, or upload a PDF</li>
+                        <li class="mb-2">Select your desired language and summary style</li>
+                        <li class="mb-2">Click summarize and get results in seconds</li>
+                        <li class="mb-2">Copy, listen to, or share your summary</li>
+                    </ol>
+                    <p>All summaries are saved to your history for easy access later.</p>
+                </div>
+                <div class="col-lg-6 mt-4 mt-lg-0">
+                    <div class="card bg-dark shadow-glow">
+                        <div class="card-body text-center">
+                            <i class="fas fa-robot text-primary" style="font-size: 4rem;"></i>
+                            <h3 class="mt-3">Powered by Pegasus</h3>
+                            <p>Our platform uses Google's Pegasus model, a state-of-the-art transformer-based summarization model designed to create concise and accurate summaries.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,152 @@
+{% extends "layout.html" %}
+
+{% block title %}Summary History - Summarizer{% endblock %}
+
+{% block body_class %}history-page{% endblock %}
+
+{% block content %}
+<div class="glass-container">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="mb-0">
+            <span class="text-primary"><i class="fas fa-history"></i> Summary History</span>
+        </h1>
+    </div>
+    
+    {% if summaries.items %}
+        <div class="summary-list">
+            {% for summary in summaries.items %}
+                <div class="summary-item">
+                    <div class="summary-item-header">
+                        <h4 class="summary-item-title">{{ summary.title }}</h4>
+                        <span class="summary-item-date">{{ summary.created_at }}</span>
+                    </div>
+                    
+                    <div class="summary-item-preview">
+                        {% if summary.summary.startswith('• ') %}
+                            {% set lines = summary.summary.split('\n') %}
+                            {% for line in lines[:3] %}
+                                <div>{{ line }}</div>
+                            {% endfor %}
+                            {% if lines|length > 3 %}
+                                <div>...</div>
+                            {% endif %}
+                        {% else %}
+                            {{ summary.summary[:200] }}{% if summary.summary|length > 200 %}...{% endif %}
+                        {% endif %}
+                    </div>
+                    
+                    <div class="summary-item-footer">
+                        <div class="summary-item-source">
+                            <span class="summary-item-type {{ summary.source_type }}">
+                                {% if summary.source_type == 'youtube' %}
+                                    <i class="fab fa-youtube me-1"></i> YouTube
+                                {% elif summary.source_type == 'article' %}
+                                    <i class="fas fa-globe me-1"></i> Article
+                                {% elif summary.source_type == 'pdf' %}
+                                    <i class="fas fa-file-pdf me-1"></i> PDF
+                                {% endif %}
+                            </span>
+                            <span class="language-flag me-1">
+                                {{ languages[summary.language].flag }}
+                            </span>
+                            <span>{{ languages[summary.language].name }}</span>
+                        </div>
+                        
+                        <div class="summary-item-actions">
+                            <button class="btn btn-sm btn-outline-primary view-btn" onclick="window.appFunctions.getSummaryFromHistory({{ summary.id }})">
+                                <i class="fas fa-eye me-1"></i> View
+                            </button>
+                            <button class="btn btn-sm btn-outline-danger delete-btn" onclick="window.appFunctions.deleteSummary({{ summary.id }}, this)">
+                                <i class="fas fa-trash-alt me-1"></i> Delete
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+        
+        <!-- Pagination -->
+        {% if summaries.pages > 1 %}
+            <nav aria-label="Summary history pagination" class="mt-4">
+                <ul class="pagination justify-content-center">
+                    {% if summaries.has_prev %}
+                        <li class="page-item">
+                            <a class="page-link" href="{{ url_for('history', page=summaries.prev_num) }}" aria-label="Previous">
+                                <span aria-hidden="true">&laquo;</span>
+                            </a>
+                        </li>
+                    {% else %}
+                        <li class="page-item disabled">
+                            <span class="page-link" aria-hidden="true">&laquo;</span>
+                        </li>
+                    {% endif %}
+                    
+                    {% for page_num in summaries.iter_pages(left_edge=1, right_edge=1, left_current=2, right_current=2) %}
+                        {% if page_num %}
+                            {% if page_num == summaries.page %}
+                                <li class="page-item active">
+                                    <span class="page-link">{{ page_num }}</span>
+                                </li>
+                            {% else %}
+                                <li class="page-item">
+                                    <a class="page-link" href="{{ url_for('history', page=page_num) }}">{{ page_num }}</a>
+                                </li>
+                            {% endif %}
+                        {% else %}
+                            <li class="page-item disabled">
+                                <span class="page-link">...</span>
+                            </li>
+                        {% endif %}
+                    {% endfor %}
+                    
+                    {% if summaries.has_next %}
+                        <li class="page-item">
+                            <a class="page-link" href="{{ url_for('history', page=summaries.next_num) }}" aria-label="Next">
+                                <span aria-hidden="true">&raquo;</span>
+                            </a>
+                        </li>
+                    {% else %}
+                        <li class="page-item disabled">
+                            <span class="page-link" aria-hidden="true">&raquo;</span>
+                        </li>
+                    {% endif %}
+                </ul>
+            </nav>
+        {% endif %}
+        
+    {% else %}
+        <div class="empty-state">
+            <div class="text-center py-5">
+                <i class="fas fa-history text-muted" style="font-size: 4rem;"></i>
+                <h3 class="mt-3">No Summary History Yet</h3>
+                <p class="mb-4">You haven't created any summaries yet. Head to the dashboard to get started!</p>
+                <a href="{{ url_for('dashboard') }}" class="btn btn-primary">
+                    <i class="fas fa-tachometer-alt me-2"></i> Go to Dashboard
+                </a>
+            </div>
+        </div>
+    {% endif %}
+</div>
+
+<!-- Summary Results (for viewing history items) -->
+<div id="summary-card" class="card summary-card mt-4" style="display: none;">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h3 id="summary-title" class="mb-0">Summary</h3>
+    </div>
+    <div class="card-body">
+        <div id="summary-content" class="summary-content"></div>
+        
+        <div id="summary-actions" class="summary-actions">
+            <button id="copy-summary-btn" class="btn btn-secondary btn-icon" onclick="window.appFunctions.copySummaryToClipboard()">
+                <i class="fas fa-copy"></i> Copy
+            </button>
+            <button id="play-audio-btn" class="btn btn-secondary btn-icon play-audio-btn" onclick="window.appFunctions.playAudioSummary()">
+                <i class="fas fa-play"></i> Play Audio
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Error Alert -->
+<div id="error-alert" class="alert alert-danger mt-3" style="display: none;"></div>
+{% endblock %}

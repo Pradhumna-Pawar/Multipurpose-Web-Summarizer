@@ -1,0 +1,299 @@
+{% extends "layout.html" %}
+
+{% block title %}Dashboard - Summarizer{% endblock %}
+
+{% block body_class %}dashboard-page{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-12">
+        <div class="glass-container">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h1 class="mb-0">
+                    <span class="text-primary"><i class="fas fa-tachometer-alt"></i> Dashboard</span>
+                </h1>
+                <div class="d-flex align-items-center">
+                    <div class="profile-badge" style="background-color: {{ current_user.avatar_color }}">
+                        {{ current_user.username[0].upper() }}
+                    </div>
+                    <div class="ms-2">
+                        <p class="mb-0 fw-bold">{{ current_user.username }}</p>
+                        <small class="text-muted">
+                            <i class="fas fa-language"></i> {{ languages[current_user.preferred_lang].name }}
+                        </small>
+                    </div>
+                </div>
+            </div>
+            
+            <ul class="nav nav-tabs" id="summarizerTabs" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="youtube-tab" data-bs-toggle="tab" data-bs-target="#youtube-pane" type="button" role="tab" aria-controls="youtube-pane" aria-selected="true">
+                        <i class="fab fa-youtube"></i> YouTube
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="article-tab" data-bs-toggle="tab" data-bs-target="#article-pane" type="button" role="tab" aria-controls="article-pane" aria-selected="false">
+                        <i class="fas fa-globe"></i> Web Article
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="pdf-tab" data-bs-toggle="tab" data-bs-target="#pdf-pane" type="button" role="tab" aria-controls="pdf-pane" aria-selected="false">
+                        <i class="fas fa-file-pdf"></i> PDF
+                    </button>
+                </li>
+            </ul>
+            
+            <div class="tab-content" id="summarizerTabsContent">
+                <!-- YouTube Tab -->
+                <div class="tab-pane fade show active" id="youtube-pane" role="tabpanel" aria-labelledby="youtube-tab">
+                    <form id="youtube-form" method="POST" action="{{ url_for('summarize_youtube') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        
+                        <div class="mb-3">
+                            <label for="youtube_url" class="form-label">YouTube Video URL</label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-transparent text-light border-end-0">
+                                    <i class="fab fa-youtube text-danger"></i>
+                                </span>
+                                <input type="url" class="form-control border-start-0" id="youtube_url" name="youtube_url" placeholder="https://www.youtube.com/watch?v=..." required>
+                            </div>
+                        </div>
+                        
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="youtube_target_lang" class="form-label">Target Language</label>
+                                <select class="form-select" id="youtube_target_lang" name="target_lang">
+                                    {% for code, lang in languages.items() %}
+                                        <option value="{{ code }}" {% if code == current_user.preferred_lang %}selected{% endif %}>
+                                            {{ lang.flag }} {{ lang.name }}
+                                        </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            
+                            <div class="col-md-6 mb-3">
+                                <div class="summary-options">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="youtube_pointwise" name="pointwise">
+                                        <label class="form-check-label" for="youtube_pointwise">
+                                            Generate pointwise summary (bullet points)
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="d-flex justify-content-between align-items-center">
+                            <button type="submit" id="youtube-summarize-btn" class="btn btn-primary">
+                                <i class="fas fa-magic me-2"></i> Summarize
+                            </button>
+                            <button type="button" class="mic-button" title="Voice Commands">
+                                <i class="fas fa-microphone"></i>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+                
+                <!-- Article Tab -->
+                <div class="tab-pane fade" id="article-pane" role="tabpanel" aria-labelledby="article-tab">
+                    <form id="article-form" method="POST" action="{{ url_for('summarize_article') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        
+                        <div class="mb-3">
+                            <label for="article_url" class="form-label">Web Article URL</label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-transparent text-light border-end-0">
+                                    <i class="fas fa-globe text-info"></i>
+                                </span>
+                                <input type="url" class="form-control border-start-0" id="article_url" name="article_url" placeholder="https://example.com/article" required>
+                            </div>
+                        </div>
+                        
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="article_target_lang" class="form-label">Target Language</label>
+                                <select class="form-select" id="article_target_lang" name="target_lang">
+                                    {% for code, lang in languages.items() %}
+                                        <option value="{{ code }}" {% if code == current_user.preferred_lang %}selected{% endif %}>
+                                            {{ lang.flag }} {{ lang.name }}
+                                        </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            
+                            <div class="col-md-6 mb-3">
+                                <div class="summary-options">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="article_pointwise" name="pointwise">
+                                        <label class="form-check-label" for="article_pointwise">
+                                            Generate pointwise summary (bullet points)
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="d-flex justify-content-between align-items-center">
+                            <button type="submit" id="article-summarize-btn" class="btn btn-primary">
+                                <i class="fas fa-magic me-2"></i> Summarize
+                            </button>
+                            <button type="button" class="mic-button" title="Voice Commands">
+                                <i class="fas fa-microphone"></i>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+                
+                <!-- PDF Tab -->
+                <div class="tab-pane fade" id="pdf-pane" role="tabpanel" aria-labelledby="pdf-tab">
+                    <form id="pdf-form" method="POST" action="{{ url_for('summarize_pdf') }}" enctype="multipart/form-data">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        
+                        <div class="mb-3">
+                            <label for="pdf_file" class="form-label">PDF Document</label>
+                            <div class="file-input-container">
+                                <input type="file" class="file-input" id="pdf_file" name="pdf_file" accept=".pdf" required>
+                                <label for="pdf_file" class="file-input-label">
+                                    <i class="fas fa-file-pdf text-warning"></i>
+                                    <span class="file-label">Choose PDF file</span>
+                                </label>
+                            </div>
+                        </div>
+                        
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="pdf_target_lang" class="form-label">Target Language</label>
+                                <select class="form-select" id="pdf_target_lang" name="target_lang">
+                                    {% for code, lang in languages.items() %}
+                                        <option value="{{ code }}" {% if code == current_user.preferred_lang %}selected{% endif %}>
+                                            {{ lang.flag }} {{ lang.name }}
+                                        </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            
+                            <div class="col-md-6 mb-3">
+                                <div class="summary-options">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="pdf_pointwise" name="pointwise">
+                                        <label class="form-check-label" for="pdf_pointwise">
+                                            Generate pointwise summary (bullet points)
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="d-flex justify-content-between align-items-center">
+                            <button type="submit" id="pdf-summarize-btn" class="btn btn-primary">
+                                <i class="fas fa-magic me-2"></i> Summarize
+                            </button>
+                            <button type="button" class="mic-button" title="Voice Commands">
+                                <i class="fas fa-microphone"></i>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Error Alert -->
+        <div id="error-alert" class="alert alert-danger" style="display: none;"></div>
+        
+        <!-- Summary Results -->
+        <div id="summary-card" class="card summary-card" style="display: none;">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h3 id="summary-title" class="mb-0">Summary</h3>
+                <div id="summary-language-info"></div>
+            </div>
+            <div class="card-body">
+                <div id="summary-content" class="summary-content"></div>
+                <a id="summary-source-link" href="#" target="_blank" class="btn btn-sm btn-outline-secondary mb-3" style="display: none;">
+                    <i class="fas fa-external-link-alt me-1"></i> View Source
+                </a>
+                
+                <div id="summary-actions" class="summary-actions">
+                    <button id="copy-summary-btn" class="btn btn-secondary btn-icon">
+                        <i class="fas fa-copy"></i> Copy
+                    </button>
+                    <button id="play-audio-btn" class="btn btn-secondary btn-icon play-audio-btn">
+                        <i class="fas fa-play"></i> Play Audio
+                    </button>
+                    
+                    <!-- Social media sharing -->
+                    <div class="dropdown d-inline-block">
+                        <button class="btn btn-secondary btn-icon dropdown-toggle" type="button" id="shareDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="fas fa-share-alt"></i> Share
+                        </button>
+                        <ul class="dropdown-menu" aria-labelledby="shareDropdown">
+                            <li>
+                                <a class="dropdown-item" href="#" id="twitter-share-btn">
+                                    <i class="fab fa-twitter me-2"></i> Twitter
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item" href="#" id="facebook-share-btn">
+                                    <i class="fab fa-facebook-f me-2"></i> Facebook
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item" href="#" id="linkedin-share-btn">
+                                    <i class="fab fa-linkedin-in me-2"></i> LinkedIn
+                                </a>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">
+                <h3 class="mb-0">Tips for Better Summaries</h3>
+            </div>
+            <div class="card-body">
+                <div class="row">
+                    <div class="col-md-6">
+                        <h5 class="text-primary"><i class="fab fa-youtube me-2"></i> YouTube Tips</h5>
+                        <ul>
+                            <li>Videos with clear speech provide better transcripts</li>
+                            <li>Educational content typically yields more coherent summaries</li>
+                            <li>Try multiple languages if the original isn't giving good results</li>
+                        </ul>
+                    </div>
+                    <div class="col-md-6">
+                        <h5 class="text-primary"><i class="fas fa-globe me-2"></i> Web Article Tips</h5>
+                        <ul>
+                            <li>News articles, blog posts, and research papers work best</li>
+                            <li>Some websites may block scraping, try an alternative source</li>
+                            <li>Complex technical content might need pointwise summaries</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="row mt-3">
+                    <div class="col-md-6">
+                        <h5 class="text-primary"><i class="fas fa-file-pdf me-2"></i> PDF Tips</h5>
+                        <ul>
+                            <li>Text-based PDFs work best; scanned PDFs may not extract well</li>
+                            <li>For long documents, focus on specific sections</li>
+                            <li>Academic papers with abstracts may give redundant summaries</li>
+                        </ul>
+                    </div>
+                    <div class="col-md-6">
+                        <h5 class="text-primary"><i class="fas fa-microphone me-2"></i> Voice Commands</h5>
+                        <ul>
+                            <li>Try commands like "summarize youtube" or "summarize now"</li>
+                            <li>"copy summary" and "play audio" work for audio actions</li>
+                            <li>Navigation commands: "go to dashboard", "go to history"</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
