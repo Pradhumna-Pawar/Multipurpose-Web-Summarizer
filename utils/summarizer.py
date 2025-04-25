@@ -19,7 +19,7 @@ if ML_AVAILABLE:
         logger.error(f"Error loading the model: {str(e)}")
         ML_AVAILABLE = False
 else:
-    # Mock classes for development
+    # Advanced mock implementation for summarization
     class MockPegasusTokenizer:
         @staticmethod
         def from_pretrained(model_name):
@@ -35,12 +35,80 @@ else:
             return MockInputs()
 
         def decode(self, token_ids, skip_special_tokens=True, **kwargs):
+            """
+            Intelligent mock summarization that extracts key sentences based on
+            importance scores calculated from sentence position, length, and keyword presence.
+            """
+            from collections import Counter
+            import string
+            
             text = getattr(self, '_current_text', '')
-            if not text:
-                return "No text available for summarization."
+            if not text or len(text) < 50:
+                return "Not enough text available for summarization."
+                
+            # Clean text and split into sentences
+            text = text.replace('\n', ' ').strip()
             sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if s.strip()]
-            summary = '. '.join(sentences[:3])
-            return summary + ('.' if not summary.endswith('.') else '')
+            
+            if not sentences:
+                return "No sentences found for summarization."
+                
+            # If we only have a few sentences, use them all
+            if len(sentences) <= 3:
+                return ' '.join(sentences)
+                
+            # Extract keywords by finding most common words (excluding stopwords)
+            # Simple stopwords list - in real application, use a proper library
+            stopwords = set(['the', 'and', 'a', 'in', 'to', 'is', 'that', 'it', 'of', 'for', 
+                           'with', 'as', 'was', 'be', 'on', 'at', 'this', 'by', 'are', 'or',
+                           'an', 'but', 'not', 'from', 'have', 'has', 'had', 'will', 'would',
+                           'could', 'should', 'can', 'may', 'might', 'must', 'i', 'you', 'he',
+                           'she', 'they', 'we', 'their', 'our', 'your', 'my', 'his', 'her'])
+            
+            # Clean and tokenize the text for keyword extraction
+            word_tokens = []
+            for sentence in sentences:
+                # Remove punctuation and convert to lowercase
+                cleaned = sentence.lower().translate(str.maketrans('', '', string.punctuation))
+                for word in cleaned.split():
+                    if word not in stopwords and len(word) > 2:
+                        word_tokens.append(word)
+            
+            # Find most common words as keywords
+            keyword_counts = Counter(word_tokens)
+            keywords = set([word for word, count in keyword_counts.most_common(10)])
+            
+            # Score each sentence
+            sentence_scores = []
+            for i, sentence in enumerate(sentences):
+                score = 0
+                
+                # Position score - first and last sentences often contain key information
+                if i == 0 or i == len(sentences) - 1:
+                    score += 3
+                elif i <= 2 or i >= len(sentences) - 3:
+                    score += 2
+                
+                # Length score - avoid very short sentences
+                word_count = len(sentence.split())
+                if 5 <= word_count <= 25:
+                    score += 2
+                elif word_count > 25:
+                    score += 1
+                
+                # Keyword score - sentences with keywords are more important
+                sentence_lower = sentence.lower()
+                for keyword in keywords:
+                    if keyword in sentence_lower:
+                        score += 1
+                
+                sentence_scores.append((score, i, sentence))
+            
+            # Select top scoring sentences (up to 5) and sort by original position
+            top_sentences = sorted(sorted(sentence_scores, reverse=True)[:5], key=lambda x: x[1])
+            summary = ' '.join([s[2] for s in top_sentences])
+            
+            return summary
 
     class MockPegasusModel:
         @staticmethod

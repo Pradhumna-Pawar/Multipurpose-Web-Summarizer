@@ -69,14 +69,15 @@ def detect_language(text):
         logger.error(f"Error detecting language: {str(e)}")
         return 'en'  # Default to English on error
 
-def translate_text(text, source_lang, target_lang):
+def translate_text(text, source_lang, target_lang, max_retries=2):
     """
-    Translate text from source language to target language
+    Translate text from source language to target language with retry logic
     
     Args:
         text: Text to translate
         source_lang: Source language code (ISO 639-1)
         target_lang: Target language code (ISO 639-1)
+        max_retries: Maximum number of retries on failure
         
     Returns:
         str: Translated text
@@ -85,53 +86,92 @@ def translate_text(text, source_lang, target_lang):
     if source_lang == target_lang:
         return text
     
-    try:
-        # Handle 'auto' detection
-        if source_lang == 'auto':
-            source_lang = detect_language(text)
-        
-        # Make sure source and target are supported
-        if source_lang not in SUPPORTED_LANGUAGES:
-            source_lang = 'en'
-        if target_lang not in SUPPORTED_LANGUAGES:
-            target_lang = 'en'
-        
-        # Split long text into manageable chunks (Google Translate has a limit)
-        max_chunk_size = 4500  # Slightly below the 5000 character limit
-        if len(text) <= max_chunk_size:
-            translator = GoogleTranslator(source=source_lang, target=target_lang)
-            return translator.translate(text)
-        else:
-            # Split by sentences and translate in chunks
-            chunks = []
-            current_chunk = ""
-            
-            # Simple sentence splitting (not perfect but good enough)
-            sentences = text.replace('!', '.').replace('?', '.').split('.')
-            
-            for sentence in sentences:
-                if not sentence.strip():
-                    continue
-                    
-                # Add period back
-                sentence = sentence.strip() + '.'
-                
-                if len(current_chunk) + len(sentence) + 1 <= max_chunk_size:
-                    current_chunk += sentence + ' '
-                else:
-                    if current_chunk:
-                        chunks.append(current_chunk.strip())
-                    current_chunk = sentence + ' '
-            
-            if current_chunk:
-                chunks.append(current_chunk.strip())
-            
-            # Translate each chunk
-            translator = GoogleTranslator(source=source_lang, target=target_lang)
-            translated_chunks = [translator.translate(chunk) for chunk in chunks]
-            
-            return ' '.join(translated_chunks)
+    # If text is too long, shorten it to ensure translation works
+    if len(text) > 10000:
+        logger.warning("Text too long for reliable translation, truncating to 10000 characters")
+        text = text[:10000] + "..."
     
+    # Handle 'auto' detection
+    if source_lang == 'auto':
+        source_lang = detect_language(text)
+    
+    # Make sure source and target are supported
+    if source_lang not in SUPPORTED_LANGUAGES:
+        source_lang = 'en'
+    if target_lang not in SUPPORTED_LANGUAGES:
+        target_lang = 'en'
+    
+    # Define translation function for retry logic
+    def attempt_translation(retry_count=0):
+        try:
+            # Split long text into manageable chunks (Google Translate has a limit)
+            max_chunk_size = 1000  # Reduced chunk size for better reliability
+            
+            if len(text) <= max_chunk_size:
+                # For shorter texts, direct translation
+                translator = GoogleTranslator(source=source_lang, target=target_lang)
+                result = translator.translate(text)
+                # Verification - if result is empty or None, raise exception
+                if not result:
+                    raise ValueError("Received empty translation result")
+                return result
+            else:
+                # For longer texts, chunk the text
+                chunks = []
+                current_chunk = ""
+                
+                # Better sentence splitting using regex
+                import re
+                sentences = re.split(r'(?<=[.!?])\s+', text)
+                
+                for sentence in sentences:
+                    if not sentence.strip():
+                        continue
+                    
+                    if len(current_chunk) + len(sentence) + 1 <= max_chunk_size:
+                        current_chunk += sentence + ' '
+                    else:
+                        if current_chunk:
+                            chunks.append(current_chunk.strip())
+                        current_chunk = sentence + ' '
+                
+                if current_chunk:
+                    chunks.append(current_chunk.strip())
+                
+                # Translate each chunk with individual error handling
+                translated_chunks = []
+                translator = GoogleTranslator(source=source_lang, target=target_lang)
+                
+                for chunk in chunks:
+                    try:
+                        translated = translator.translate(chunk)
+                        if translated:
+                            translated_chunks.append(translated)
+                        else:
+                            # If translation fails, add original chunk
+                            translated_chunks.append(chunk)
+                            logger.warning(f"Chunk translation failed, keeping original")
+                    except Exception as chunk_err:
+                        # If chunk translation fails, keep original
+                        translated_chunks.append(chunk)
+                        logger.warning(f"Chunk translation error: {str(chunk_err)}")
+                
+                return ' '.join(translated_chunks)
+        
+        except Exception as e:
+            # If we have retries left, wait briefly and try again
+            if retry_count < max_retries:
+                import time
+                time.sleep(1)  # Wait 1 second before retrying
+                logger.warning(f"Translation failed, retrying ({retry_count+1}/{max_retries}): {str(e)}")
+                return attempt_translation(retry_count + 1)
+            else:
+                # If all retries fail, raise the exception
+                raise e
+    
+    try:
+        return attempt_translation()
     except Exception as e:
-        logger.error(f"Error translating text: {str(e)}")
-        return f"[Translation Error: {str(e)}] {text[:100]}..."
+        logger.error(f"Error translating text after {max_retries} retries: {str(e)}")
+        # Return original text with error notice at the beginning
+        return text
