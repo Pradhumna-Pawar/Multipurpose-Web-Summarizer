@@ -46,7 +46,16 @@
                         </button>
                     </div>
                 </form>
-                
+                <div class="text-center my-3">
+                    <a href="/login/github" class="btn btn-dark btn-lg w-100" style="background-color: #24292e; border: none;">
+                        <i class="fab fa-github me-2"></i> Sign in with GitHub
+                    </a>
+                </div>
+                <div class="text-center my-3">
+                    <a href="{{ url_for('google_auth.login') }}" class="btn btn-danger btn-lg w-100" style="background-color: #db4437; border: none;">
+                        <i class="fab fa-google me-2"></i> Sign in with Google
+                    </a>
+                </div>
                 <div class="text-center mt-4">
                     <p>Don't have an account? <a href="{{ url_for('register') }}">Register</a></p>
                 </div>

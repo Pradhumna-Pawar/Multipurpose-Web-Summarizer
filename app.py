@@ -5,6 +5,7 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
 from flask_migrate import Migrate
 from flask_wtf.csrf import CSRFProtect
+from flask_dance.contrib.github import make_github_blueprint, github
 
 # Configure logging
 logging.basicConfig(level=logging.DEBUG)
@@ -29,6 +30,10 @@ if not app.config['SQLALCHEMY_DATABASE_URI'].startswith('sqlite'):
 app.config['WTF_CSRF_ENABLED'] = True
 app.config['WTF_CSRF_TIME_LIMIT'] = 3600
 
+# GitHub OAuth configuration
+app.config['GITHUB_OAUTH_CLIENT_ID'] = os.environ.get("GITHUB_OAUTH_CLIENT_ID", "YOUR_GITHUB_CLIENT_ID")
+app.config['GITHUB_OAUTH_CLIENT_SECRET'] = os.environ.get("GITHUB_OAUTH_CLIENT_SECRET", "YOUR_GITHUB_CLIENT_SECRET")
+
 # Initialize extensions
 db = SQLAlchemy(app)
 migrate = Migrate(app, db)
@@ -36,14 +41,16 @@ login_manager = LoginManager(app)
 login_manager.login_view = 'login'
 csrf = CSRFProtect(app)
 
-# Check for ML dependencies
-try:
-    from transformers import PegasusTokenizer, PegasusForConditionalGeneration
-    logger.info("Machine learning libraries successfully loaded.")
-    ML_AVAILABLE = True
-except ImportError:
-    ML_AVAILABLE = False
-    logger.warning("Machine learning libraries not available. Using mock models.")
+github_bp = make_github_blueprint(
+    client_id=app.config['GITHUB_OAUTH_CLIENT_ID'],
+    client_secret=app.config['GITHUB_OAUTH_CLIENT_SECRET'],
+    redirect_url='/github/github/authorized',
+    scope='user:email'
+)
+app.register_blueprint(github_bp, url_prefix='/github')
+
+# Only import summarizer functions/classes as needed
+from utils.summarizer import summarize_text, get_pointwise_summary
 
 # Import models after db initialization to avoid circular imports
 from models import User, SummaryHistory
@@ -56,3 +63,7 @@ def load_user(user_id):
 # Create database tables
 with app.app_context():
     db.create_all()
+
+from google_auth import google_auth
+
+app.register_blueprint(google_auth)

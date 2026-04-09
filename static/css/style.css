@@ -928,6 +928,36 @@ a:hover {
   box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
 }
 
+/* Custom style for language select box (target language) */
+select.form-select[name="target_lang"],
+select#youtube_target_lang,
+select#article_target_lang,
+select#pdf_target_lang {
+  background-color: #181818;
+  color: var(--text);
+  border: 2px solid var(--primary-light);
+  border-radius: var(--radius);
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(124, 77, 255, 0.10);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+select.form-select[name="target_lang"]:focus,
+select#youtube_target_lang:focus,
+select#article_target_lang:focus,
+select#pdf_target_lang:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 0.25rem rgba(98, 0, 234, 0.15);
+  outline: none;
+}
+select.form-select[name="target_lang"] option,
+select#youtube_target_lang option,
+select#article_target_lang option,
+select#pdf_target_lang option {
+  color: var(--text);
+  background: #181818;
+  font-weight: 500;
+}
+
 /* ===== Responsive styles ===== */
 @media (max-width: 992px) {
   .hero-title {
@@ -1054,3 +1084,115 @@ a:hover {
 
 .shadow-glow { box-shadow: var(--glow) !important; }
 .shadow-glow-secondary { box-shadow: var(--glow-secondary) !important; }
+
+/* Mindmap custom styles - Enhanced Version */
+#mindmap-container {
+  background: #18192a;
+  border-radius: 1.2rem;
+  box-shadow: 0 0 24px #1e215c33;
+  padding: 2.5rem 2rem 2rem 2rem;
+  margin-bottom: 2rem;
+  overflow-x: auto;
+  min-width: 900px;
+  min-height: 420px;
+  max-width: 100%;
+  width: 100%;
+}
+
+#mindmap-container .card-header {
+  background: #18192a;
+  border-bottom: none;
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.5rem;
+}
+
+#mindmap-container svg {
+  min-width: 850px;
+  min-height: 400px;
+  width: 100%;
+  height: 100%;
+  display: block;
+  margin: 0 auto;
+  background: transparent;
+}
+
+/* Enhanced Node Styles */
+.mindmap-root {
+  fill: #181c4a !important;
+  stroke: #1e215c !important;
+  stroke-width: 3px !important;
+  filter: drop-shadow(0 2px 8px #1e215c88);
+  rx: 12px !important;
+  ry: 12px !important;
+}
+
+.mindmap-main {
+  fill: #3b3f7f !important;
+  stroke: #5a5edc !important;
+  stroke-width: 2.5px !important;
+  rx: 10px !important;
+  ry: 10px !important;
+}
+
+.mindmap-node {
+  fill: #23243a !important;
+  stroke: #44476a !important;
+  stroke-width: 2px !important;
+  rx: 8px !important;
+  ry: 8px !important;
+  filter: drop-shadow(0 2px 6px #5a5edc33);
+}
+
+/* Enhanced Text Styles */
+.mindmap-root-text {
+  fill: #fff !important;
+  font-weight: 700;
+  font-size: 1.2rem !important;
+  dominant-baseline: middle !important;
+}
+
+.mindmap-main-text {
+  fill: #e6eaff !important;
+  font-weight: 600;
+  font-size: 1.1rem !important;
+  dominant-baseline: middle !important;
+}
+
+.mindmap-node-text {
+  fill: #fff !important;
+  font-weight: 500;
+  font-size: 1rem !important;
+  text-shadow: 0 1px 2px #23243a88;
+  paint-order: stroke fill;
+  stroke: #23243a;
+  stroke-width: 0.5px;
+  dominant-baseline: middle !important;
+}
+
+/* Link Styles */
+.link {
+  stroke: #5a5edc !important;
+  stroke-width: 2.5px;
+  opacity: 0.7;
+  fill: none;
+}
+
+/* Hover Effects */
+#mindmap-container .node:hover rect {
+  filter: drop-shadow(0 0 8px #5a5edc88);
+  stroke: #7a7fff !important;
+  stroke-width: 2.5px !important;
+}
+
+#mindmap-container .node:hover text {
+  fill: #fff !important;
+  font-weight: 600 !important;
+}
+
+/* Crisp Text Rendering */
+#mindmap-container svg text {
+  shape-rendering: geometricPrecision;
+  text-rendering: geometricPrecision;
+  font-family: 'Poppins', 'Roboto', Arial, sans-serif;
+}

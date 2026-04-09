@@ -87,8 +87,8 @@
                             <button type="submit" id="youtube-summarize-btn" class="btn btn-primary">
                                 <i class="fas fa-magic me-2"></i> Summarize
                             </button>
-                            <button type="button" class="mic-button" title="Voice Commands">
-                                <i class="fas fa-microphone"></i>
+                            <button type="button" class="mic-button btn btn-primary" title="Voice Commands">
+                                <i class="fas fa-cogs"></i> Operate
                             </button>
                         </div>
                     </form>
@@ -137,8 +137,8 @@
                             <button type="submit" id="article-summarize-btn" class="btn btn-primary">
                                 <i class="fas fa-magic me-2"></i> Summarize
                             </button>
-                            <button type="button" class="mic-button" title="Voice Commands">
-                                <i class="fas fa-microphone"></i>
+                            <button type="button" class="mic-button btn btn-primary" title="Voice Commands">
+                                <i class="fas fa-cogs"></i> Operate
                             </button>
                         </div>
                     </form>
@@ -188,8 +188,8 @@
                             <button type="submit" id="pdf-summarize-btn" class="btn btn-primary">
                                 <i class="fas fa-magic me-2"></i> Summarize
                             </button>
-                            <button type="button" class="mic-button" title="Voice Commands">
-                                <i class="fas fa-microphone"></i>
+                            <button type="button" class="mic-button btn btn-primary" title="Voice Commands">
+                                <i class="fas fa-cogs"></i> Operate
                             </button>
                         </div>
                     </form>
@@ -207,7 +207,12 @@
                 <div id="summary-language-info"></div>
             </div>
             <div class="card-body">
-                <div id="summary-content" class="summary-content"></div>
+                <div class="summary-section">
+                    <div id="summary-content" class="summary-content"></div>
+                    <button id="listen-summary-btn" class="btn btn-secondary btn-icon play-audio-btn">
+                        <i class="fas fa-volume-up"></i> Listen
+                    </button>
+                </div>
                 <a id="summary-source-link" href="#" target="_blank" class="btn btn-sm btn-outline-secondary mb-3" style="display: none;">
                     <i class="fas fa-external-link-alt me-1"></i> View Source
                 </a>
@@ -216,7 +221,10 @@
                     <button id="copy-summary-btn" class="btn btn-secondary btn-icon">
                         <i class="fas fa-copy"></i> Copy
                     </button>
-                    
+                    <!-- Listen button will be injected by JS only, not duplicated here -->
+                    <!-- Mindmap button will be injected by JS -->
+                    <audio id="summary-audio" style="display:none;" controls></audio>
+
                     <!-- Social media sharing -->
                     <div class="dropdown d-inline-block">
                         <button class="btn btn-secondary btn-icon dropdown-toggle" type="button" id="shareDropdown" data-bs-toggle="dropdown" aria-expanded="false">
@@ -293,4 +301,66 @@
         </div>
     </div>
 </div>
+
+<script>
+document.getElementById('listen-summary-btn').addEventListener('click', function() {
+    const summaryText = document.getElementById('summary-content').innerText;
+    const language = "{{ current_user.preferred_lang }}";
+
+    if (!summaryText.trim()) {
+        alert("No summary available to listen.");
+        return;
+    }
+
+    fetch('/text-to-speech', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+        },
+        body: `text=${encodeURIComponent(summaryText)}&language=${encodeURIComponent(language)}`
+    })
+    .then(response => {
+        if (!response.ok) throw new Error("Failed to get audio.");
+        return response.blob();
+    })
+    .then(blob => {
+        const audio = document.getElementById('summary-audio');
+        audio.src = URL.createObjectURL(blob);
+        audio.style.display = 'block';
+        audio.play();
+    })
+    .catch(err => {
+        alert("Could not play summary audio: " + err.message);
+    });
+});
+
+document.addEventListener('DOMContentLoaded', function() {
+  // Make all mic buttons accessible and clickable
+  document.querySelectorAll('.mic-button').forEach(function(btn) {
+    btn.style.cursor = 'pointer';
+    btn.setAttribute('tabindex', '0');
+    btn.style.zIndex = '1001';
+    btn.style.position = 'relative';
+    btn.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        btn.click();
+      }
+    });
+    // Optional: show a quick visual effect on click for debugging
+    btn.addEventListener('click', function() {
+      btn.classList.add('mic-clicked');
+      setTimeout(() => btn.classList.remove('mic-clicked'), 200);
+    });
+  });
+});
+</script>
+<!-- Mindmap will be rendered below summary card by JS -->
+{% endblock %}
+
+{% block scripts %}
+<!-- D3.js for mindmap visualization -->
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="{{ url_for('static', filename='js/speech_recognition.js') }}?v={{ config['VERSION'] if config['VERSION'] else '1' }}"></script>
 {% endblock %}

@@ -7,6 +7,8 @@ let recognition;
 let isListening = false;
 let commandFeedback;
 let commandIndicator;
+let wakeMode = false;
+let greeted = false;
 
 // Command keywords and their actions
 const COMMANDS = {
@@ -94,11 +96,7 @@ function initSpeechRecognition() {
     isListening = true;
     commandIndicator.classList.add('listening');
     showCommandFeedback('Listening...');
-    
-    // Pulse animation for command indicator
     commandIndicator.style.animation = 'pulse 1.5s infinite';
-    
-    // Show indicator
     commandIndicator.style.display = 'block';
   };
   
@@ -106,12 +104,14 @@ function initSpeechRecognition() {
     isListening = false;
     commandIndicator.classList.remove('listening');
     commandIndicator.style.animation = '';
-    
-    // Hide feedback after a delay
     setTimeout(() => {
       hideCommandFeedback();
       commandIndicator.style.display = 'none';
     }, 2000);
+    // Auto-restart if in wakeMode
+    if (wakeMode) {
+      setTimeout(() => startListening(), 300);
+    }
   };
   
   recognition.onresult = function(event) {
@@ -164,10 +164,32 @@ function initSpeechRecognition() {
     }
   };
   
-  // Set up microphone buttons
-  const micButtons = document.querySelectorAll('.mic-button');
-  micButtons.forEach(btn => {
-    btn.addEventListener('click', toggleListening);
+  // Remove all previous click listeners by replacing the node
+  document.querySelectorAll('.mic-button').forEach(btn => {
+    const newBtn = btn.cloneNode(true);
+    btn.parentNode.replaceChild(newBtn, btn);
+  });
+
+  // Attach a single click handler to each mic button
+  document.querySelectorAll('.mic-button').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      if (isListening) {
+        stopListening();
+        wakeMode = false;
+      } else {
+        wakeMode = true;
+        showCommandFeedback('Listening for your command...');
+        // Set recognition language to match the active tab's language select
+        const activeTab = document.querySelector('.tab-pane.active');
+        if (activeTab) {
+          const langSelect = activeTab.querySelector('select[name="target_lang"]');
+          if (langSelect) {
+            recognition.lang = langSelect.value || 'en-US';
+          }
+        }
+        setTimeout(() => startListening(), 300);
+      }
+    });
   });
 }
 
@@ -207,7 +229,7 @@ function toggleListening() {
 // Start listening for commands
 function startListening() {
   if (!recognition) return;
-  
+  if (isListening) return; // Prevent double start
   try {
     recognition.start();
   } catch (error) {
@@ -309,13 +331,72 @@ function copySummary() {
 
 // Play audio of the summary
 function playAudio() {
-  const playButton = document.querySelector('.play-audio-btn');
-  if (playButton) {
-    playButton.click();
-    showCommandFeedback('Playing audio summary...');
-  } else {
-    showCommandFeedback('Audio play button not found', 'error');
+  const summaryElement = document.querySelector('.summary-content');
+  const summaryText = summaryElement ? summaryElement.textContent.trim() : '';
+  const languageSelect = document.querySelector('select[name="target_lang"]');
+  const languageCode = languageSelect ? languageSelect.value : 'en';
+
+  if (!summaryText) {
+    showCommandFeedback('No summary to play', 'error');
+    return;
   }
+
+  const listenBtn = document.getElementById('listen-summary-btn');
+  if (listenBtn) {
+    // Show loading animation
+    const originalHtml = listenBtn.innerHTML;
+    listenBtn.disabled = true;
+    listenBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Listening...';
+  }
+
+  const formData = new FormData();
+  formData.append('text', summaryText);
+  formData.append('language', languageCode);
+
+  // Get CSRF token
+  const csrfTokenMeta = document.querySelector('meta[name="csrf-token"]');
+  const csrfToken = csrfTokenMeta ? csrfTokenMeta.getAttribute('content') : '';
+
+  fetch('/text-to-speech', {
+    method: 'POST',
+    headers: {
+      'X-CSRFToken': csrfToken
+    },
+    body: formData
+  })
+    .then(response => {
+      if (!response.ok) throw new Error('Failed to get audio');
+      return response.blob();
+    })
+    .then(blob => {
+      const audioUrl = URL.createObjectURL(blob);
+      const audio = document.getElementById('summary-audio');
+      if (audio) {
+        audio.src = audioUrl;
+        audio.style.display = 'block';
+        audio.play();
+        showCommandFeedback('Playing audio summary...');
+        audio.onended = audio.onerror = () => {
+          if (listenBtn) {
+            listenBtn.innerHTML = originalHtml;
+            listenBtn.disabled = false;
+          }
+        };
+      } else {
+        showCommandFeedback('Audio element not found', 'error');
+        if (listenBtn) {
+          listenBtn.innerHTML = originalHtml;
+          listenBtn.disabled = false;
+        }
+      }
+    })
+    .catch(err => {
+      showCommandFeedback('Could not play summary audio: ' + err.message, 'error');
+      if (listenBtn) {
+        listenBtn.innerHTML = originalHtml;
+        listenBtn.disabled = false;
+      }
+    });
 }
 
 // Toggle pointwise summary option
@@ -361,6 +442,135 @@ function focusLanguageSelect() {
     showCommandFeedback('Language selector not found', 'error');
   }
 }
+
+// Helper: robust wake word check
+function isWakeWord(transcript) {
+  const wakeWords = [
+    'hey ai', 'hi ai', 'okay ai', 'listen ai', 'listen summariser',
+    'hey summarizer', 'hi summarizer', 'hey summariser', 'hi summariser',
+    'okay summarizer', 'okay summariser', 'listen summarizer'
+  ];
+  return wakeWords.some(word => transcript.includes(word));
+}
+
+// Helper: speak text using browser TTS
+function speakText(text, callback) {
+  if ('speechSynthesis' in window) {
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.onend = function() {
+      if (typeof callback === 'function') callback();
+    };
+    window.speechSynthesis.speak(utter);
+  } else {
+    if (typeof callback === 'function') callback();
+  }
+}
+
+// Helper: try to select language by voice
+function trySelectLanguage(transcript) {
+  const languageSelect = document.querySelector('select[name="target_lang"]');
+  if (!languageSelect) return false;
+  const options = Array.from(languageSelect.options);
+  const found = options.find(opt => transcript.includes(opt.text.toLowerCase()) || transcript.includes(opt.value.toLowerCase()));
+  if (found) {
+    languageSelect.value = found.value;
+    languageSelect.dispatchEvent(new Event('change'));
+    showCommandFeedback(`Language set to ${found.text}`);
+    return true;
+  }
+  return false;
+}
+
+// Patch recognition.onresult for wake word, greeting, and advanced commands
+function patchRecognitionForWakeWord() {
+  if (!recognition) return;
+  const origOnResult = recognition.onresult;
+  recognition.onresult = function(event) {
+    const transcript = event.results[0][0].transcript.toLowerCase().trim();
+    // Personalized greeting (once)
+    if (!greeted && USERNAME) {
+      greeted = true;
+      speakText(`Welcome ${USERNAME} to the world of summariser.`, () => startListening());
+      return;
+    }
+    // Wake word logic (robust)
+    if (isWakeWord(transcript)) {
+      wakeMode = true;
+      showCommandFeedback('Listening for your command...');
+      // Start listening again for the command
+      setTimeout(() => startListening(), 500);
+      return;
+    }
+    if (wakeMode) {
+      wakeMode = false;
+      // Try language selection
+      if (trySelectLanguage(transcript)) {
+        return;
+      }
+      // Try normal commands (exact match)
+      if (COMMANDS[transcript]) {
+        COMMANDS[transcript]();
+        return;
+      }
+      // Try partial match
+      let commandExecuted = false;
+      for (const command in COMMANDS) {
+        if (transcript.includes(command)) {
+          COMMANDS[command]();
+          commandExecuted = true;
+          break;
+        }
+      }
+      if (!commandExecuted) {
+        showCommandFeedback(`Command not recognized: "${transcript}"`, 'error');
+      }
+      return;
+    }
+    // If not in wake mode, process as normal (for operator button direct use)
+    let commandExecuted = false;
+    if (COMMANDS[transcript]) {
+      COMMANDS[transcript]();
+      commandExecuted = true;
+    } else {
+      for (const command in COMMANDS) {
+        if (transcript.includes(command)) {
+          COMMANDS[command]();
+          commandExecuted = true;
+          break;
+        }
+      }
+    }
+    if (!commandExecuted) {
+      showCommandFeedback(`Command not recognized: "${transcript}"`, 'error');
+    }
+  };
+}
+
+// Patch recognition after initialization
+const origInitSpeechRecognition = initSpeechRecognition;
+initSpeechRecognition = function() {
+  origInitSpeechRecognition();
+  patchRecognitionForWakeWord();
+  // Also patch operator button to always trigger wakeMode
+  document.querySelectorAll('.mic-button').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      if (isListening) {
+        stopListening();
+      }
+      wakeMode = true;
+      showCommandFeedback('Listening for your command...');
+      // Set recognition language to match the active tab's language select
+      const activeTab = document.querySelector('.tab-pane.active');
+      if (activeTab) {
+        const langSelect = activeTab.querySelector('select[name="target_lang"]');
+        if (langSelect) {
+          recognition.lang = langSelect.value || 'en-US';
+        }
+      }
+      setTimeout(() => startListening(), 300);
+    });
+  });
+};
 
 // Initialize when document is loaded
 document.addEventListener('DOMContentLoaded', () => {

@@ -1,0 +1,10 @@
+venv/
+env/
+.venv/
+env_new/
+__pycache__/
+*.pyc
+instance/
+*.db
+.idea/
+utils/temp_*.webm

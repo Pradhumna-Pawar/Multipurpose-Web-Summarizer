@@ -29,7 +29,7 @@ except ImportError:
 
 def text_to_speech(text, language='en'):
     """
-    Convert text to speech using gTTS
+    Convert text to speech using gTTS, with improved multi-language support and error handling.
     
     Args:
         text: The text to convert to speech
@@ -38,21 +38,33 @@ def text_to_speech(text, language='en'):
     Returns:
         bytes: Audio data as bytes
     """
+    import re
+    if not text or not text.strip():
+        logger.error("No text provided for TTS.")
+        return None
+
+    if not TTS_AVAILABLE:
+        logger.error("gTTS is not available. Cannot perform TTS.")
+        return None
+
+    # Clean up text for gTTS (remove unsupported characters)
+    safe_text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
+
+    # Map language code to gTTS supported code
+    tts_lang = map_to_tts_language(language)
+
     try:
         # Handle empty text
         if not text:
             logger.warning("Empty text provided for text-to-speech conversion")
             text = "No text provided for conversion to speech."
         
-        # TTS supports a subset of languages, map to closest available
-        tts_lang = map_to_tts_language(language)
-        
         # Create a temporary file to save the audio
         with tempfile.NamedTemporaryFile(delete=False, suffix='.mp3') as temp_file:
             temp_filename = temp_file.name
         
         # Generate the audio file
-        tts = gTTS(text=text, lang=tts_lang, slow=False)
+        tts = gTTS(text=safe_text, lang=tts_lang, slow=False)
         tts.save(temp_filename)
         
         # Read the file data
@@ -65,11 +77,15 @@ def text_to_speech(text, language='en'):
         except Exception as e:
             logger.warning(f"Failed to delete temporary file {temp_filename}: {str(e)}")
         
+        print(f"[TTS] Returning audio data of length: {len(audio_data) if audio_data else 'None'}")
         return audio_data
     
+    except ValueError as ve:
+        logger.error(f"gTTS ValueError: {str(ve)}")
+        return None
     except Exception as e:
         logger.error(f"Error converting text to speech: {str(e)}")
-        raise Exception(f"Failed to convert text to speech: {str(e)}")
+        return None
 
 def map_to_tts_language(language_code):
     """
@@ -92,7 +108,7 @@ def map_to_tts_language(language_code):
     if language_code == 'zh':
         return 'zh-CN'  # Map generic Chinese to Simplified Chinese
     
-    # Map to closest language
+
     language_mapping = {
         'pt-BR': 'pt',
         'pt-PT': 'pt',
@@ -101,3 +117,11 @@ def map_to_tts_language(language_code):
     }
     
     return language_mapping.get(language_code, 'en')  # Default to English if not found
+
+if __name__ == "__main__":
+    test_text = "This is a test for text-to-speech functionality."
+    try:
+        audio_data = text_to_speech(test_text, language='en')
+        print("Text-to-speech conversion successful. Audio data length:", len(audio_data) if audio_data else "None")
+    except Exception as e:
+        print("Text-to-speech conversion failed:", str(e))

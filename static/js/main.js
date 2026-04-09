@@ -102,10 +102,14 @@ function initializeSummaryActions() {
         copyBtn.addEventListener('click', copySummaryToClipboard);
     }
     
-    // Play audio button
+    // Play audio button (support both old and new button IDs)
     const playBtn = document.getElementById('play-audio-btn');
     if (playBtn) {
         playBtn.addEventListener('click', playAudioSummary);
+    }
+    const listenBtn = document.getElementById('listen-summary-btn');
+    if (listenBtn) {
+        listenBtn.addEventListener('click', playAudioSummary);
     }
     
     // Share buttons
@@ -214,35 +218,22 @@ function processSummarization(endpoint, formData) {
         return response.json();
     })
     .then(data => {
-        // Store the current summary
-        currentSummary = data;
-        
-        // Update and show the summary
-        updateSummaryCard(data);
-        
-        // Finalize UI
-        showLoading(false);
-        isProcessing = false;
-        
-        // Reset button state
-        if (window.appAnimations && activeSummarizeBtn) {
-            window.appAnimations.showLoadingAnimation(activeSummarizeBtn, false);
+        if (!data.summary) {
+            throw new Error('No summary returned from server');
         }
+        // Process and display summary
+        currentSummary = data;
+        updateSummaryCard(data);
     })
     .catch(error => {
         console.error('Error:', error);
         showError(error.message || 'Failed to generate summary');
-        showLoading(false);
+    })
+    .finally(() => {
         isProcessing = false;
-        
-        // Reset button state
+        showLoading(false);
         if (window.appAnimations && activeSummarizeBtn) {
             window.appAnimations.showLoadingAnimation(activeSummarizeBtn, false);
-        }
-        
-        // Shake the error message for attention
-        if (window.appAnimations && errorAlert) {
-            window.appAnimations.shakeElement(errorAlert);
         }
     });
 }
@@ -285,6 +276,14 @@ function updateSummaryCard(data) {
         sourceLink.style.display = 'inline-block';
     } else if (sourceLink) {
         sourceLink.style.display = 'none';
+    }
+    
+    // Remove duplicate listen button if present
+    const listenBtns = summaryActions.querySelectorAll('.play-audio-btn');
+    if (listenBtns.length > 1) {
+        for (let i = 1; i < listenBtns.length; i++) {
+            listenBtns[i].remove();
+        }
     }
     
     // Show the card
@@ -386,6 +385,10 @@ function playAudioSummary() {
     formData.append('text', currentSummary.summary);
     formData.append('language', targetLang);
     
+    // Get CSRF token
+    const csrfTokenMeta = document.querySelector('meta[name="csrf-token"]');
+    const csrfToken = csrfTokenMeta ? csrfTokenMeta.getAttribute('content') : '';
+    
     // Show loading state
     const playBtn = document.getElementById('play-audio-btn');
     if (playBtn) {
@@ -396,6 +399,9 @@ function playAudioSummary() {
     // Make request to text-to-speech endpoint
     fetch('/text-to-speech', {
         method: 'POST',
+        headers: {
+            'X-CSRFToken': csrfToken
+        },
         body: formData,
         credentials: 'same-origin'
     })
@@ -500,6 +506,14 @@ function setupShareButtons() {
     }
 }
 
+// Ensure appFunctions is available globally for history actions
+window.appFunctions = window.appFunctions || {};
+window.appFunctions.getSummaryFromHistory = getSummaryFromHistory;
+window.appFunctions.deleteSummary = deleteSummary;
+
+// DOM element references for summary card
+// (Removed duplicate const declarations to avoid redeclaration errors)
+
 // Show error message
 function showError(message) {
     if (!errorAlert) return;
@@ -589,8 +603,9 @@ function deleteSummary(summaryId, element) {
     }
     
     // Get CSRF token
-    const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
-    
+    const csrfTokenMeta = document.querySelector('meta[name="csrf-token"]');
+    const csrfToken = csrfTokenMeta ? csrfTokenMeta.getAttribute('content') : '';
+
     // Make AJAX request to delete
     fetch(`/delete-summary/${summaryId}`, {
         method: 'POST',
@@ -610,32 +625,14 @@ function deleteSummary(summaryId, element) {
             // Find and remove the summary element from the DOM
             const summaryElement = element.closest('.summary-item');
             if (summaryElement) {
-                // Animate removal
-                if (window.anime) {
-                    anime({
-                        targets: summaryElement,
-                        opacity: 0,
-                        height: 0,
-                        marginTop: 0,
-                        marginBottom: 0,
-                        paddingTop: 0,
-                        paddingBottom: 0,
-                        easing: 'easeOutExpo',
-                        duration: 500,
-                        complete: () => {
-                            summaryElement.remove();
-                            
-                            // If no summaries left, show empty state
-                            const summaryContainer = document.querySelector('.summary-list');
-                            if (summaryContainer && !summaryContainer.children.length) {
-                                summaryContainer.innerHTML = '<div class="empty-state"><p>No summaries in your history yet</p></div>';
-                            }
-                        }
-                    });
-                } else {
-                    summaryElement.remove();
-                }
+                summaryElement.remove();
             }
+            // Optionally hide the summary card if it was showing this summary
+            if (summaryCard) {
+                summaryCard.style.display = 'none';
+            }
+        } else {
+            showError('Failed to delete summary');
         }
     })
     .catch(error => {
@@ -644,111 +641,369 @@ function deleteSummary(summaryId, element) {
     });
 }
 
-// Function to update cursor color based on selected language
-function updateCursorForLanguage(lang) {
-    // Get the main cursor element
-    const mainCursor = document.querySelector('.custom-cursor');
-    if (!mainCursor) return;
-    
-    // Remove any existing language classes
-    mainCursor.classList.remove('en', 'es', 'fr', 'de', 'ja', 'zh', 'ru');
-    
-    // Add class based on language code (use two-letter code only)
-    const langCode = lang.substring(0, 2);
-    
-    // Only add class for supported language colors
-    const supportedLangs = ['en', 'es', 'fr', 'de', 'ja', 'zh', 'ru'];
-    if (supportedLangs.includes(langCode)) {
-        mainCursor.classList.add(langCode);
-    } else {
-        // Default to English if not supported
-        mainCursor.classList.add('en');
-    }
-    
-    // Update cursor trails colors too
-    updateCursorTrailColors(langCode);
-}
-
-// Update cursor trail elements with color matching the language
-function updateCursorTrailColors(langCode) {
-    const trailElements = document.querySelectorAll('.cursor-trail');
-    if (!trailElements.length) return;
-    
-    // Define colors for different languages
-    const colors = {
-        'en': 'rgba(255, 118, 117, 0.4)', // Red (English)
-        'es': 'rgba(116, 185, 255, 0.4)', // Blue (Spanish)
-        'fr': 'rgba(85, 239, 196, 0.4)',  // Green (French)
-        'de': 'rgba(255, 234, 167, 0.4)', // Yellow (German)
-        'ja': 'rgba(162, 155, 254, 0.4)', // Purple (Japanese)
-        'zh': 'rgba(253, 121, 168, 0.4)', // Pink (Chinese)
-        'ru': 'rgba(0, 206, 201, 0.4)'    // Teal (Russian)
-    };
-    
-    // Get color based on language code or default to English
-    const color = colors[langCode] || colors['en'];
-    
-    // Apply color to all trail elements
-    trailElements.forEach(trail => {
-        trail.style.backgroundColor = color;
-    });
-}
-
-// Define supported languages (same as in the backend)
-const SUPPORTED_LANGUAGES = {
-    'en': {'name': 'English', 'flag': '🇬🇧'},
-    'es': {'name': 'Spanish', 'flag': '🇪🇸'},
-    'fr': {'name': 'French', 'flag': '🇫🇷'},
-    'de': {'name': 'German', 'flag': '🇩🇪'},
-    'it': {'name': 'Italian', 'flag': '🇮🇹'},
-    'pt': {'name': 'Portuguese', 'flag': '🇵🇹'},
-    'ru': {'name': 'Russian', 'flag': '🇷🇺'},
-    'ja': {'name': 'Japanese', 'flag': '🇯🇵'},
-    'zh': {'name': 'Chinese', 'flag': '🇨🇳'},
-    'ar': {'name': 'Arabic', 'flag': '🇸🇦'},
-    'hi': {'name': 'Hindi', 'flag': '🇮🇳'},
-    'ko': {'name': 'Korean', 'flag': '🇰🇷'},
-    'tr': {'name': 'Turkish', 'flag': '🇹🇷'},
-    'nl': {'name': 'Dutch', 'flag': '🇳🇱'},
-    'sv': {'name': 'Swedish', 'flag': '🇸🇪'},
-    'fi': {'name': 'Finnish', 'flag': '🇫🇮'},
-    'da': {'name': 'Danish', 'flag': '🇩🇰'},
-    'pl': {'name': 'Polish', 'flag': '🇵🇱'},
-};
-
-// Initialize language select dropdowns with cursor color effects
-function initializeLanguageSelects() {
-    // Find all language select dropdowns
-    const languageSelects = document.querySelectorAll('select[name="target_lang"], select[name="preferred_lang"]');
-    
-    languageSelects.forEach(select => {
-        // Set initial cursor color based on current value
-        if (select.value) {
-            updateCursorForLanguage(select.value);
+// Mindmap generation and rendering
+function generateMindmap(summaryText) {
+    // Get CSRF token
+    const csrfTokenMeta = document.querySelector('meta[name="csrf-token"]');
+    const csrfToken = csrfTokenMeta ? csrfTokenMeta.getAttribute('content') : '';
+    fetch('/generate-mindmap', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken
+        },
+        body: JSON.stringify({ summary: summaryText }),
+        credentials: 'same-origin'
+    })
+    .then(async response => {
+        let data;
+        try {
+            data = await response.json();
+        } catch (jsonErr) {
+            const text = await response.text();
+            throw new Error('Invalid JSON from server: ' + text);
         }
-        
-        // Add change event listener
-        select.addEventListener('change', function() {
-            const selectedLang = this.value;
-            
-            // Sync other language selects to the same value for consistent UX
-            languageSelects.forEach(otherSelect => {
-                if (otherSelect !== this && otherSelect.value !== selectedLang) {
-                    otherSelect.value = selectedLang;
-                }
-            });
-            
-            // Update cursor color based on the selected language
-            updateCursorForLanguage(selectedLang);
-        });
+        if (!response.ok) {
+            // If backend provides error message, show it
+            const errorMsg = data && data.error ? data.error : `HTTP ${response.status}: ${response.statusText}`;
+            throw new Error(errorMsg);
+        }
+        return data;
+    })
+    .then(mindmapData => {
+        renderMindmap(mindmapData);
+    })
+    .catch(error => {
+        console.error('Mindmap generation error:', error);
+        showError(error.message || 'Failed to generate mindmap');
     });
 }
 
-// Export functions for external use
-window.appFunctions = {
-    getSummaryFromHistory,
-    deleteSummary,
-    copySummaryToClipboard,
-    playAudioSummary,
-    updateCursorForLanguage
+function renderMindmap(mindmapData) {
+    let mindmapContainer = document.getElementById('mindmap-container');
+    if (!mindmapContainer) {
+        mindmapContainer = document.createElement('div');
+        mindmapContainer.id = 'mindmap-container';
+        mindmapContainer.className = 'card mt-4';
+        summaryCard.parentNode.insertBefore(mindmapContainer, summaryCard.nextSibling);
+    }
+    // Error handling for backend errors
+    if (mindmapData && mindmapData.error) {
+        mindmapContainer.innerHTML = `<div class="card-header"><h4 class="mb-0">Mindmap</h4></div><div class="card-body"><div class='text-danger'>${mindmapData.error}</div></div>`;
+        return;
+    }
+    if (!mindmapData || !mindmapData.name || !Array.isArray(mindmapData.children) || mindmapData.children.length === 0) {
+        mindmapContainer.innerHTML = `<div class="card-header"><h4 class="mb-0">Mindmap</h4></div><div class="card-body"><div class='text-warning'>No mindmap data available for this summary.</div></div>`;
+        return;
+    }
+    mindmapContainer.innerHTML = `<div class="card-header"><h4 class="mb-0">Mindmap</h4></div><div class="card-body"><div id='mindmap-viz'></div></div>`;
+    drawMindmapD3(mindmapData, '#mindmap-viz');
+}
+
+// D3.js mindmap visualization
+function drawMindmapD3(treeData, selector) {
+    // Clear previous SVG
+    const container = document.querySelector(selector);
+    container.innerHTML = '';
+    // Get container size for responsive SVG
+    const parent = container.closest('#mindmap-container');
+    const width = parent ? parent.offsetWidth - 40 : 900;
+    const height = parent ? parent.offsetHeight - 40 : 420;
+    const dx = 48; // vertical node spacing
+    const dy = 260; // horizontal node spacing
+    const margin = {top: 10, right: 10, bottom: 10, left: 10};
+    let root = d3.hierarchy(treeData);
+    root.x0 = 0;
+    root.y0 = 0;
+    if (root.children) root.children.forEach(collapse);
+
+    const svg = d3.select(selector).append('svg')
+        .attr('width', width)
+        .attr('height', height)
+        .style('background', '#18192a')
+        .append('g')
+        .attr('transform', `translate(${margin.left},${margin.top})`);
+
+    let i = 0;
+    const duration = 400;
+
+    // --- Mindmap Node Sizing: Dynamic Width & Height Based on Text (Box fits text) ---
+    // Calculate node width and height based on wrapped text lines and max line length
+    const MINDMAP_NODE_MIN_WIDTH = 120;
+    const MINDMAP_NODE_MAX_WIDTH = 420;
+    const MINDMAP_NODE_SIDE_PADDING = 32; // px (left+right)
+    const MINDMAP_NODE_TOPBOTTOM_PADDING = 22; // px (top+bottom)
+    const MINDMAP_LINE_HEIGHT = 26; // px
+    const MINDMAP_FONT_SIZE = 18; // px
+    const MINDMAP_NODE_VERTICAL_GAP = 18; // px, extra vertical gap between nodes
+
+    // Helper: measure text width in px (using canvas)
+    function measureTextWidth(text, font = `bold ${MINDMAP_FONT_SIZE}px Poppins, Roboto, Arial, sans-serif`) {
+        const canvas = measureTextWidth.canvas || (measureTextWidth.canvas = document.createElement('canvas'));
+        const context = canvas.getContext('2d');
+        context.font = font;
+        return context.measureText(text).width;
+    }
+
+    // Word-wrap a string for a given max width (returns array of lines)
+    function wrapLabelText(label, maxWidthPx) {
+        if (!label) return [''];
+        const words = label.split(/\s+/);
+        let lines = [], line = '';
+        for (let w of words) {
+            const testLine = line ? line + ' ' + w : w;
+            if (measureTextWidth(testLine) > maxWidthPx && line) {
+                lines.push(line);
+                line = w;
+            } else {
+                line = testLine;
+            }
+        }
+        if (line) lines.push(line);
+        return lines.length ? lines : [''];
+    }
+
+    // Node width: based on longest wrapped line, clamped to min/max
+    function getNodeWidth(d) {
+        const label = d.data && d.data.name ? d.data.name : (d.name || '');
+        // Try with a large max width, then clamp
+        let maxWidth = MINDMAP_NODE_MAX_WIDTH;
+        let lines = wrapLabelText(label, maxWidth - MINDMAP_NODE_SIDE_PADDING);
+        let longest = lines.reduce((max, l) => Math.max(max, measureTextWidth(l)), 0);
+        let width = Math.max(MINDMAP_NODE_MIN_WIDTH, Math.min(MINDMAP_NODE_MAX_WIDTH, longest + MINDMAP_NODE_SIDE_PADDING));
+        return width;
+    }
+
+    // Node height: based on number of wrapped lines
+    function getNodeHeight(d) {
+        const label = d.data && d.data.name ? d.data.name : (d.name || '');
+        const width = getNodeWidth(d);
+        const lines = wrapLabelText(label, width - MINDMAP_NODE_SIDE_PADDING);
+        return lines.length * MINDMAP_LINE_HEIGHT + MINDMAP_NODE_TOPBOTTOM_PADDING;
+    }
+
+    // D3 text wrapping: replaces text with tspans, centers vertically and horizontally
+    function wrapText(text, width) {
+        text.each(function(d) {
+            const label = d.data && d.data.name ? d.data.name : (d.name || '');
+            const lines = wrapLabelText(label, width);
+            const fontSize = parseFloat(d3.select(this).style('font-size')) || MINDMAP_FONT_SIZE;
+            const lineHeight = MINDMAP_LINE_HEIGHT / fontSize; // ems
+            d3.select(this).text(null);
+            lines.forEach((line, i) => {
+                d3.select(this).append('tspan')
+                    .attr('x', 0)
+                    .attr('y', 0)
+                    .attr('dy', `${i === 0 ? 0 : lineHeight}em`)
+                    .attr('text-anchor', 'middle')
+                    .text(line);
+            });
+            // Vertically center the text block
+            const totalHeight = lines.length * MINDMAP_LINE_HEIGHT;
+            const offset = -totalHeight / 2 + MINDMAP_LINE_HEIGHT / 2;
+            d3.select(this).selectAll('tspan').attr('y', offset);
+        });
+    }
+
+    // --- Custom vertical layout to prevent node overlap and center boxes ---
+    // Precompute node sizes and set y positions to avoid overlap
+    function computeVerticalLayout(root) {
+        // Traverse tree and assign width/height to each node
+        root.each(d => {
+            d.nodeWidth = getNodeWidth(d);
+            d.nodeHeight = getNodeHeight(d);
+        });
+        // For each depth level, collect nodes and stack them with enough vertical space
+        const levels = {};
+        root.each(d => {
+            if (!levels[d.depth]) levels[d.depth] = [];
+            levels[d.depth].push(d);
+        });
+        // For each level, sort nodes by x (D3 default), then stack with gap
+        Object.values(levels).forEach(nodes => {
+            // Sort by y to keep order consistent
+            nodes.sort((a, b) => (a.y || 0) - (b.y || 0));
+            let y = 0;
+            nodes.forEach((d, i) => {
+                d.x = y + d.nodeHeight / 2;
+                y += d.nodeHeight + MINDMAP_NODE_VERTICAL_GAP;
+            });
+        });
+        // Center the tree vertically as a whole
+        const allNodes = root.descendants();
+        let minX = d3.min(allNodes, d => d.x);
+        let maxX = d3.max(allNodes, d => d.x);
+        let centerOffset = ((maxX + minX) / 2);
+        root.each(d => {
+            d.x = d.x - centerOffset + (height / 2);
+        });
+    }
+
+    // --- Patch update() to use custom vertical layout ---
+    function update(source) {
+        // Compute tree layout (horizontal only)
+        const tree = d3.tree().nodeSize([1, dy]); // vertical spacing will be custom
+        tree(root);
+        computeVerticalLayout(root);
+        const nodes = root.descendants();
+        const links = root.links();
+
+        // Dynamically set SVG height to fit all nodes
+        let minX = d3.min(nodes, d => d.x);
+        let maxX = d3.max(nodes, d => d.x);
+        let svgHeight = Math.max(height, (maxX - minX) + 120);
+        d3.select(selector + ' svg').attr('height', svgHeight);
+        let yOffset = (svgHeight - (maxX - minX)) / 2 - minX;
+
+        // Nodes
+        const node = svg.selectAll('g.node')
+            .data(nodes, d => d.id || (d.id = ++i));
+
+        const nodeEnter = node.enter().append('g')
+            .attr('class', 'node')
+            .attr('transform', d => `translate(${source.y0},${source.x0 + yOffset})`)
+            .on('click', (event, d) => {
+                if (d.children) {
+                    d._children = d.children;
+                    d.children = null;
+                } else {
+                    d.children = d._children;
+                    d._children = null;
+                }
+                update(d);
+            });
+
+        // Node rectangles
+        nodeEnter.append('rect')
+            .attr('rx', 12)
+            .attr('ry', 12)
+            .attr('x', d => -getNodeWidth(d) / 2)
+            .attr('y', d => -getNodeHeight(d) / 2)
+            .attr('width', d => getNodeWidth(d))
+            .attr('height', d => getNodeHeight(d))
+            .attr('class', d => d.depth === 0 ? 'mindmap-root' : d.depth === 1 ? 'mindmap-main' : 'mindmap-node')
+            .style('fill', d => d.depth === 0 ? '#23245a' : d.depth === 1 ? '#3b3f7f' : '#23243a')
+            .style('stroke', d => d.depth === 0 ? '#23245a' : d.depth === 1 ? '#5a5edc' : '#44476a')
+            .style('stroke-width', d => d.depth === 0 ? 0 : 2)
+            .style('filter', d => d.depth === 0 ? 'drop-shadow(0 2px 8px #23245a88)' : '');
+
+        // Node text
+        nodeEnter.append('text')
+            .attr('dy', '0.35em')
+            .attr('text-anchor', 'middle')
+            .attr('class', d => d.depth === 0 ? 'mindmap-root-text' : d.depth === 1 ? 'mindmap-main-text' : 'mindmap-node-text')
+            .text(d => d.data.name || d.data.text || d.data.title || '')
+            .style('font-size', d => d.depth === 0 ? '1.15rem' : d.depth === 1 ? '1.05rem' : '1rem')
+            .style('font-weight', d => d.depth === 0 ? 700 : 500)
+            .style('fill', d => d.depth === 0 ? '#fff' : d.depth === 1 ? '#fff' : '#fff')
+            .style('pointer-events', 'none')
+            .call(function(sel) {
+                sel.each(function(d) {
+                    wrapText(d3.select(this), getNodeWidth(d) - MINDMAP_NODE_SIDE_PADDING);
+                });
+            });
+
+        // Transition nodes to their new position
+        const nodeUpdate = nodeEnter.merge(node);
+        nodeUpdate.transition()
+            .duration(duration)
+            .attr('transform', d => `translate(${d.y},${d.x + yOffset})`);
+
+        nodeUpdate.select('rect')
+            .attr('fill-opacity', 1);
+        nodeUpdate.select('text')
+            .style('fill-opacity', 1);
+
+        // Transition exiting nodes
+        const nodeExit = node.exit().transition()
+            .duration(duration)
+            .attr('transform', d => `translate(${source.y},${source.x + yOffset})`)
+            .remove();
+        nodeExit.select('rect').attr('fill-opacity', 0);
+        nodeExit.select('text').style('fill-opacity', 0);
+
+        // Links
+        const link = svg.selectAll('path.link')
+            .data(links, d => d.target.id);
+        const linkEnter = link.enter().insert('path', 'g')
+            .attr('class', 'link')
+            .attr('d', d => {
+                const o = {x: source.x0 + yOffset, y: source.y0};
+                return diagonal(o, o);
+            })
+            .style('stroke', '#5a5edc')
+            .style('stroke-width', 2.5)
+            .style('fill', 'none')
+            .style('opacity', 0.7);
+        link.merge(linkEnter).transition()
+            .duration(duration)
+            .attr('d', d => diagonal({x: d.source.x + yOffset, y: d.source.y}, {x: d.target.x + yOffset, y: d.target.y}));
+        link.exit().transition()
+            .duration(duration)
+            .attr('d', d => {
+                const o = {x: source.x + yOffset, y: source.y};
+                return diagonal(o, o);
+            })
+            .remove();
+
+        // Store old positions for transition
+        nodes.forEach(d => {
+            d.x0 = d.x;
+            d.y0 = d.y;
+        });
+    }
+
+    function diagonal(s, d) {
+        return `M${s.y},${s.x}C${(s.y + d.y) / 2},${s.x} ${(s.y + d.y) / 2},${d.x} ${d.y},${d.x}`;
+    }
+
+    function collapse(d) {
+        if (d.children) {
+            d._children = d.children;
+            d.children = null;
+            d._children.forEach(collapse);
+        }
+    }
+
+    update(root);
+}
+
+// Add mindmap button to summary actions
+function addMindmapButton() {
+    const actions = document.getElementById('summary-actions');
+    if (!actions || document.getElementById('generate-mindmap-btn')) return;
+    const btn = document.createElement('button');
+    btn.id = 'generate-mindmap-btn';
+    btn.className = 'btn btn-secondary btn-icon';
+    btn.innerHTML = '<i class="fas fa-project-diagram"></i> Mindmap';
+    btn.onclick = function() {
+        let summaryText = '';
+        // Try to get the actual visible summary text (handles both HTML and textContent)
+        if (summaryContent) {
+            summaryText = summaryContent.innerText || summaryContent.textContent || '';
+        }
+        // Fallback to currentSummary.summary if summaryContent is empty
+        if (!summaryText && currentSummary && currentSummary.summary) {
+            summaryText = currentSummary.summary;
+        }
+        if (summaryText && summaryText.trim().length > 0) {
+            console.log('Sending summary to mindmap:', summaryText);
+            generateMindmap(summaryText);
+        } else {
+            showError('No summary available for mindmap');
+        }
+    };
+    actions.appendChild(btn);
+}
+
+// Call addMindmapButton after summary is shown
+const origUpdateSummaryCard = updateSummaryCard;
+updateSummaryCard = function(data) {
+    origUpdateSummaryCard(data);
+    addMindmapButton();
 };
+
+// Fallback for SUPPORTED_LANGUAGES if not defined
+if (typeof SUPPORTED_LANGUAGES === 'undefined') {
+    var SUPPORTED_LANGUAGES = {};
+}

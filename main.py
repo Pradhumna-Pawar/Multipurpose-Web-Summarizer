@@ -1,6 +1,6 @@
 import logging
 from app import app
-from routes import *
+import routes   
 
 if __name__ == "__main__":
     # Configure logging for easier debugging
